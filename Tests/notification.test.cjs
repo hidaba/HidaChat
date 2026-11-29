@@ -94,8 +94,9 @@ function makeElement(spec) {
 
 function matchesSelector(el, sel) {
   if (!el) return false;
-  if (sel.includes(' ')) {
-    const tokens = sel.split(/\s+/);
+  if (matchesSimple(el, sel)) return true;
+  const tokens = sel.match(/(?:[^\s"\[\]]+|"[^"]*"|\[[^\]]*\])+/g) || [sel];
+  if (tokens.length > 1) {
     if (!matchesSimple(el, tokens[tokens.length - 1])) return false;
     let cur = el.parentElement;
     for (let i = tokens.length - 2; i >= 0; i--) {
@@ -105,16 +106,23 @@ function matchesSelector(el, sel) {
     }
     return true;
   }
-  return matchesSimple(el, sel);
+  return false;
 }
 
 function matchesSimple(el, sel) {
-  if (sel === 'li' || sel === 'span' || sel === 'div' || sel === 'a' || sel === 'h3' || sel === 'img') {
+  if (sel === 'li' || sel === 'span' || sel === 'div' || sel === 'a' || sel === 'h3' || sel === 'img' || sel === 'header' || sel === 'button' || sel === 'p') {
     return el.tagName.toLowerCase() === sel;
+  }
+  if (sel.startsWith('#')) {
+    return el.id === sel.slice(1);
   }
   if (sel.startsWith('.')) {
     const classes = sel.slice(1).split('.');
     return classes.every(c => el.classList.contains(c));
+  }
+  const tagClassMatch = sel.match(/^([a-z0-9]+)\.([a-z0-9_-]+)$/i);
+  if (tagClassMatch) {
+    return el.tagName.toLowerCase() === tagClassMatch[1].toLowerCase() && el.classList.contains(tagClassMatch[2]);
   }
   const attrContains = sel.match(/^([a-z0-9]*)?\[([^=\]]+)\*="([^"]+)"(?:\s*i)?\]$/i);
   if (attrContains) {
@@ -211,6 +219,120 @@ function runScenario(hostname, title, rootEl) {
   assert.strictEqual(notif.thumbnailUrl, '', 'Ignored generic favicon icon URL');
 }
 
+// 5. Modern WhatsApp DOM (_ak8q/_ak8k without data-testid="cell-frame-title"), filter pill, and inner tabindex="-1"
+{
+  const root = makeElement({ tag: 'div' });
+  // Filter pill "Non letti" above #pane-side must be ignored
+  const tablist = makeElement({ tag: 'div', attrs: { role: 'tablist' } });
+  tablist.appendChild(makeElement({ tag: 'span', textContent: 'Non letti', attrs: { 'aria-label': 'Non letti' } }));
+  root.appendChild(tablist);
+
+  const row = makeElement({ tag: 'div', attrs: { role: 'listitem' } });
+  const titleBox = makeElement({ tag: 'div', className: '_ak8q' });
+  titleBox.appendChild(makeElement({ tag: 'span', attrs: { dir: 'auto' }, textContent: '' }));
+  titleBox.appendChild(makeElement({ tag: 'span', textContent: 'Marco Bianchi', attrs: { dir: 'auto', title: 'Marco Bianchi' } }));
+  const prevBox = makeElement({ tag: 'div', className: '_ak8k' });
+  prevBox.appendChild(makeElement({ tag: 'span', textContent: 'Ci sentiamo dopo', attrs: { dir: 'ltr' } }));
+  const badgeWrap = makeElement({ tag: 'div', attrs: { tabindex: '-1' } });
+  badgeWrap.appendChild(makeElement({ tag: 'span', textContent: '1', attrs: { 'aria-label': '1 messaggio non letto' } }));
+  row.appendChild(titleBox);
+  row.appendChild(prevBox);
+  row.appendChild(badgeWrap);
+  root.appendChild(row);
+
+  const { messages, sandbox } = runScenario('web.whatsapp.com', '(1) WhatsApp', root);
+  const unread = messages.find(m => m.type === 'UNREAD_COUNT_CHANGED');
+  assert(unread, 'Modern WhatsApp UNREAD_COUNT_CHANGED emitted');
+  assert.strictEqual(unread.latestChatTitle, 'Marco Bianchi');
+  assert.strictEqual(unread.latestMessageText, 'Ci sentiamo dopo');
+
+  // Generic notification title "WhatsApp" must fall back to DOM sender
+  new sandbox.Notification('WhatsApp', { body: 'Ci sentiamo dopo' });
+  const notif = messages.find(m => m.type === 'NOTIFICATION_RECEIVED');
+  assert(notif, 'Generic-title WhatsApp Notification emitted');
+  assert.strictEqual(notif.title, 'Marco Bianchi');
+}
+
+// 6. WhatsApp #main header fallback + generic "WhatsApp" notification with "Sender: body"
+{
+  const root = makeElement({ tag: 'div' });
+  const main = makeElement({ tag: 'div', id: 'main' });
+  const header = makeElement({ tag: 'header' });
+  header.appendChild(makeElement({ tag: 'span', textContent: 'Elena Verdi', attrs: { title: 'Elena Verdi', dir: 'auto' } }));
+  main.appendChild(header);
+  root.appendChild(main);
+
+  const { messages } = runScenario('web.whatsapp.com', '(1) WhatsApp', root);
+  const unread = messages.find(m => m.type === 'UNREAD_COUNT_CHANGED');
+  assert(unread, 'WhatsApp #main header fallback UNREAD_COUNT_CHANGED emitted');
+  assert.strictEqual(unread.latestChatTitle, 'Elena Verdi');
+
+  // Also verify "Sender: body" split when DOM has no chat title at all
+  const emptyRoot = makeElement({ tag: 'div' });
+  const res2 = runScenario('web.whatsapp.com', 'WhatsApp', emptyRoot);
+  new res2.sandbox.Notification('WhatsApp', { body: 'Luca: Arrivo subito' });
+  const notif2 = res2.messages.find(m => m.type === 'NOTIFICATION_RECEIVED');
+  assert(notif2, 'Sender-in-body Notification emitted');
+  assert.strictEqual(notif2.title, 'Luca');
+  assert.strictEqual(notif2.body, 'Arrivo subito');
+}
+
+// 7. Telegram Web A skips folder tabs & muted chats to pick unmuted sender
+{
+  const root = makeElement({ tag: 'div' });
+  const tabList = makeElement({ tag: 'div', className: 'TabList' });
+  const tab = makeElement({ tag: 'div', className: 'Tab' });
+  tab.appendChild(makeElement({ tag: 'span', className: 'Badge unread', textContent: '9' }));
+  tabList.appendChild(tab);
+  root.appendChild(tabList);
+
+  const mutedItem = makeElement({ tag: 'div', className: 'ListItem Chat muted' });
+  mutedItem.appendChild(makeElement({ tag: 'h3', className: 'fullName', textContent: 'Canale Silenziato' }));
+  mutedItem.appendChild(makeElement({ tag: 'div', className: 'Badge unread muted', textContent: '8' }));
+  root.appendChild(mutedItem);
+
+  const activeItem = makeElement({ tag: 'div', className: 'ListItem Chat' });
+  activeItem.appendChild(makeElement({ tag: 'h3', className: 'fullName', textContent: 'Paola Neri' }));
+  activeItem.appendChild(makeElement({ tag: 'p', className: 'last-message', textContent: 'Ok perfetto!' }));
+  activeItem.appendChild(makeElement({ tag: 'div', className: 'Badge unread', textContent: '1' }));
+  root.appendChild(activeItem);
+
+  const { messages } = runScenario('web.telegram.org', '(9) Telegram', root);
+  const unread = messages.find(m => m.type === 'UNREAD_COUNT_CHANGED');
+  assert(unread, 'Telegram Web A UNREAD_COUNT_CHANGED emitted');
+  assert.strictEqual(unread.latestChatTitle, 'Paola Neri');
+  assert.strictEqual(unread.latestMessageText, 'Ok perfetto!');
+}
+
+// 8. Telegram active chat fallback when only folder badge / title updates and Notification body is generic
+{
+  const root = makeElement({ tag: 'div' });
+  const chatInfo = makeElement({ tag: 'div', className: 'ChatInfo' });
+  chatInfo.appendChild(makeElement({ tag: 'h3', className: 'fullName', textContent: 'Andrea Conti' }));
+  root.appendChild(chatInfo);
+
+  const msgList = makeElement({ tag: 'div', className: 'MessageList' });
+  const msg = makeElement({ tag: 'div', className: 'Message' });
+  const textContent = makeElement({ tag: 'div', className: 'text-content' });
+  textContent.appendChild(makeElement({ tag: 'span', textContent: 'Ci vediamo alle 20?' }));
+  textContent.appendChild(makeElement({ tag: 'span', className: 'MessageMeta', textContent: '18:45' }));
+  msg.appendChild(textContent);
+  msgList.appendChild(msg);
+  root.appendChild(msgList);
+
+  const { messages, sandbox } = runScenario('web.telegram.org', '(1) Telegram', root);
+  const unread = messages.find(m => m.type === 'UNREAD_COUNT_CHANGED');
+  assert(unread, 'Telegram active chat UNREAD_COUNT_CHANGED emitted');
+  assert.strictEqual(unread.latestChatTitle, 'Andrea Conti');
+  assert.strictEqual(unread.latestMessageText, 'Ci vediamo alle 20?');
+
+  new sandbox.Notification('Telegram', { body: 'Nuovo messaggio ricevuto' });
+  const notif = messages.find(m => m.type === 'NOTIFICATION_RECEIVED');
+  assert(notif, 'Telegram generic Notification emitted');
+  assert.strictEqual(notif.title, 'Andrea Conti');
+  assert.strictEqual(notif.body, 'Ci vediamo alle 20?');
+}
+
 // 2. Telegram Web unread extraction (strips trailing badge digits from subtitle)
 {
   const root = makeElement({ tag: 'div' });
@@ -282,4 +404,4 @@ function runScenario(hostname, title, rootEl) {
   assert(unread.latestThumbnailUrl.startsWith('data:image/png;base64,'), 'Extracted WhatsApp photo thumbnail');
 }
 
-console.log('PASS: notification.test.cjs (WhatsApp, Telegram, Discord, emoji/thumbnail extraction, and CustomNotification fallback)');
+console.log('PASS: notification.test.cjs (WhatsApp, Telegram, Discord, emoji/thumbnail extraction, sender fallbacks, and CustomNotification)');

@@ -46,13 +46,13 @@
     return node.textContent || '';
   }
 
-  // Extracts visible text from a preview container while ignoring nested unread badge counters.
+  // Extracts visible text from a preview container while ignoring nested unread badge counters and message timestamps.
   function extractTextWithoutBadges(el) {
     if (!el) return '';
     try {
       if (typeof el.cloneNode === 'function') {
         const clone = el.cloneNode(true);
-        const badges = clone.querySelectorAll('.Badge, .badge, .dialog-subtitle-badge, [class*="unread-count"], [class*="numberBadge"], [class*="badge"]');
+        const badges = clone.querySelectorAll('.Badge, .badge, .dialog-subtitle-badge, [class*="unread-count"], [class*="numberBadge"], [class*="badge"], .MessageMeta, .time, .time-inner, [class*="MessageMeta"]');
         for (let i = 0; i < badges.length; i++) {
           if (badges[i] && badges[i].parentNode) {
             badges[i].parentNode.removeChild(badges[i]);
@@ -203,6 +203,142 @@
       .trim();
   }
 
+  // Returns true if the notification title is empty or just a generic platform/app name rather than a sender.
+  function isGenericPlatformTitle(title) {
+    const t = normalizePreviewText(title).toLowerCase();
+    if (!t) return true;
+    return t === 'whatsapp' || t === 'whatsapp web' ||
+           t === 'telegram' || t === 'telegram web' ||
+           t === 'discord' || t === 'hidachat' ||
+           t === 'openclaw' || t === 'hermes' || t === 'hermes agent';
+  }
+
+  // Splits "Sender: message" when a notification uses a generic platform title and embeds the sender in the body.
+  function trySplitSenderFromBody(body) {
+    const text = normalizePreviewText(body);
+    if (!text) return null;
+    const match = text.match(/^([^:\r\n]{1,48}):\s+(.+)$/);
+    if (!match) return null;
+    const sender = match[1].trim();
+    const rest = match[2].trim();
+    if (!sender || !rest) return null;
+    if (/^https?$/i.test(sender)) return null;
+    return { sender: sender, body: rest };
+  }
+
+  // Returns true if the notification body is empty or a generic placeholder rather than actual message text.
+  function isGenericMessageBody(body) {
+    const b = normalizePreviewText(body).toLowerCase();
+    if (!b) return true;
+    return /^(?:\d+\s+)?(?:new\s+messages?(?:\s+received)?|nuov[oi]\s+messagg(?:io|i)(?:\s+ricevut[oi])?|you\s+have\s+(?:a\s+|\d+\s+)?new\s+messages?|hai\s+(?:un\s+|\d+\s+)?nuov[oi]\s+messagg(?:io|i)|nouveau\s+message(?:\s+re[çc]u)?|nuevo\s+mensaje(?:\s+recibido)?|neue\s+nachricht(?:\s+erhalten)?)$/.test(b);
+  }
+
+  // Returns the active/open chat title, last incoming message, and thumbnail when unread sidebar badges are absent.
+  function getActiveChatFallback() {
+    const res = { title: '', message: '', thumb: { url: '', imgEl: null } };
+    try {
+      const host = (location.hostname || '').toLowerCase();
+      if (host === 'web.whatsapp.com' || host === 'whatsapp.com' || host.endsWith('.whatsapp.com')) {
+        const waHeader = document.querySelector('#main header, [data-testid="conversation-header"]');
+        if (waHeader) {
+          const spans = waHeader.querySelectorAll('span[title], span[dir="auto"]');
+          for (let i = 0; i < spans.length; i++) {
+            const candidate = normalizePreviewText(spans[i].getAttribute('title') || extractElementText(spans[i]) || '');
+            if (candidate && !isGenericPlatformTitle(candidate) && !/^(online|in linea|typing|sta scrivendo|last seen|ultimo accesso)/i.test(candidate)) {
+              res.title = candidate;
+              break;
+            }
+          }
+        }
+        const waMsgs = document.querySelectorAll('#main .message-in .selectable-text, #main [data-testid="msg-container"] .selectable-text');
+        if (waMsgs && waMsgs.length > 0) {
+          const lastWaMsg = extractTextWithoutBadges(waMsgs[waMsgs.length - 1]);
+          if (lastWaMsg) res.message = lastWaMsg;
+        }
+      } else if (host === 'web.telegram.org' || host === 'telegram.org' || host.endsWith('.telegram.org')) {
+        const tgTitle = document.querySelector('.ChatInfo .fullName, .TopPeerInfo .fullName, .chat-info .peer-title, .topbar .peer-title, .chat-info .user-title');
+        if (tgTitle) {
+          const candidate = extractTextWithoutBadges(tgTitle);
+          if (candidate && !isGenericPlatformTitle(candidate)) res.title = candidate;
+        }
+        let tgMsgs = document.querySelectorAll('.MessageList .Message:not(.own) .text-content, .bubbles-group .bubble:not(.is-out) .message');
+        if (!tgMsgs || tgMsgs.length === 0) {
+          tgMsgs = document.querySelectorAll('.MessageList .Message .text-content, .bubbles-group .bubble .message');
+        }
+        if (tgMsgs && tgMsgs.length > 0) {
+          const lastNode = tgMsgs[tgMsgs.length - 1];
+          const msgText = extractTextWithoutBadges(lastNode);
+          if (msgText) res.message = msgText;
+          const msgScope = (typeof lastNode.closest === 'function' ? lastNode.closest('.Message, .bubble') : null) || lastNode;
+          res.thumb = extractThumbnailFromContainer(msgScope);
+        }
+      } else if (host === 'discord.com' || host.endsWith('.discord.com')) {
+        const dcHeader = document.querySelector('[class*="titleWrapper"] h1, [class*="header"] h1[class*="title"]');
+        if (dcHeader) {
+          const candidate = extractTextWithoutBadges(dcHeader);
+          if (candidate && !isGenericPlatformTitle(candidate)) res.title = candidate;
+        }
+        const dcMsgs = document.querySelectorAll('li[id^="chat-messages-"] [id^="message-content-"], [class*="messageContent"]');
+        if (dcMsgs && dcMsgs.length > 0) {
+          const lastDcMsg = extractTextWithoutBadges(dcMsgs[dcMsgs.length - 1]);
+          if (lastDcMsg) res.message = lastDcMsg;
+        }
+      }
+    } catch(e) {}
+    return res;
+  }
+
+  // Extracts the contact/chat title from a WhatsApp chat row while ignoring empty spans, timestamps, and preview text.
+  function extractWhatsAppRowTitle(container, badgeEl) {
+    if (!container) return '';
+    try {
+      const explicit = container.querySelector('[data-testid="cell-frame-title"] span[title], [data-testid="cell-frame-title"] span, [data-testid="cell-frame-title"], ._ak8q span[title], ._ak8q span[dir="auto"], ._ak8q, ._ak8o span[title][dir="auto"], ._ak8o span[title]');
+      if (explicit && explicit !== badgeEl) {
+        const text = normalizePreviewText(explicit.getAttribute('title') || extractElementText(explicit) || '');
+        if (text && !/^\d+$/.test(text) && !/^\d{1,2}[:.]\d{2}$/.test(text)) {
+          return text;
+        }
+      }
+
+      const candidates = container.querySelectorAll('span[title], span[dir="auto"]');
+      for (let i = 0; i < candidates.length; i++) {
+        const node = candidates[i];
+        if (!node || node === badgeEl) continue;
+        if (typeof node.closest === 'function' && node.closest('[data-testid="cell-frame-secondary"], ._ak8k, ._ak8j')) {
+          continue;
+        }
+        const text = normalizePreviewText(node.getAttribute('title') || extractElementText(node) || '');
+        if (!text) continue;
+        if (/^\d+$/.test(text) || /^\d{1,2}[:.]\d{2}$/.test(text)) continue;
+        return text;
+      }
+    } catch(e) {}
+    return '';
+  }
+
+  // Extracts the message preview from a WhatsApp chat row across both legacy data-testid and modern _ak8k/_ak8j DOM layouts.
+  function extractWhatsAppRowPreview(container, chatTitle, badgeEl) {
+    if (!container) return '';
+    try {
+      const secEl = container.querySelector(
+        '[data-testid="cell-frame-secondary"] span[dir="ltr"], ' +
+        '[data-testid="cell-frame-secondary"] span[dir="auto"], ' +
+        '[data-testid="cell-frame-secondary"] span[title], ' +
+        '[data-testid="cell-frame-secondary"] span, ' +
+        '[data-testid="last-msg-status"] + span, ' +
+        '._ak8k span[title], ._ak8k span[dir="ltr"], ._ak8k span[dir="auto"], ._ak8k, ' +
+        '._ak8j span[title], ._ak8j span[dir="ltr"]'
+      );
+      if (secEl && secEl !== badgeEl) {
+        const secText = normalizePreviewText(secEl.getAttribute('title') || extractTextWithoutBadges(secEl) || '');
+        if (secText && secText !== chatTitle && !/^\d+$/.test(secText)) {
+          return secText;
+        }
+      }
+    } catch(e) {}
+    return '';
+  }
+
   // Attempts to extract the latest chat title, message preview, and thumbnail from the active platform DOM.
   function getLatestDomPreview() {
     try {
@@ -332,6 +468,52 @@
     } catch(e) {}
   }
 
+  // Resolves sender title, message body, and thumbnail using DOM/active-chat fallbacks when notification metadata is incomplete or generic.
+  function resolveNotificationMetadata(rawTitle, options) {
+    let cleanTitle = normalizePreviewText(rawTitle);
+    let cleanBody = normalizePreviewText(options ? (options.body || '') : '');
+    let rawThumb = '';
+    let thumbEl = null;
+    if (options) {
+      if (options.image && !isIgnoredMediaUrl(options.image)) rawThumb = options.image;
+      else if (options.icon && !isIgnoredMediaUrl(options.icon)) rawThumb = options.icon;
+    }
+
+    if (isGenericPlatformTitle(cleanTitle) || isGenericMessageBody(cleanBody) || !rawThumb) {
+      const fallback = getLatestDomPreview();
+      if (isGenericPlatformTitle(cleanTitle) && fallback.latestChatTitle) {
+        cleanTitle = fallback.latestChatTitle;
+      }
+      if (isGenericMessageBody(cleanBody) && fallback.latestMessageText) {
+        cleanBody = fallback.latestMessageText;
+      }
+      if (!rawThumb && fallback.latestThumbnailUrl) {
+        rawThumb = fallback.latestThumbnailUrl;
+        thumbEl = fallback.latestThumbnailEl || null;
+      }
+    }
+
+    if (isGenericPlatformTitle(cleanTitle) || isGenericMessageBody(cleanBody)) {
+      const active = getActiveChatFallback();
+      if (isGenericPlatformTitle(cleanTitle) && active.title) cleanTitle = active.title;
+      if (isGenericMessageBody(cleanBody) && active.message) cleanBody = active.message;
+      if (!rawThumb && active.thumb && active.thumb.url) {
+        rawThumb = active.thumb.url;
+        thumbEl = active.thumb.imgEl || null;
+      }
+    }
+
+    if (isGenericPlatformTitle(cleanTitle) && cleanBody && !isGenericMessageBody(cleanBody)) {
+      const split = trySplitSenderFromBody(cleanBody);
+      if (split) {
+        cleanTitle = split.sender;
+        cleanBody = split.body;
+      }
+    }
+
+    return { cleanTitle: cleanTitle, cleanBody: cleanBody, rawThumb: rawThumb, thumbEl: thumbEl };
+  }
+
   try {
     // 1. Intercept ServiceWorkerRegistration.prototype.showNotification (WhatsApp Web, Telegram PWA)
     if (window.ServiceWorkerRegistration && window.ServiceWorkerRegistration.prototype) {
@@ -340,32 +522,16 @@
         window.ServiceWorkerRegistration.prototype.showNotification = function(title, options) {
           const id = Math.random().toString(36).substring(2, 9);
           try {
-            let cleanTitle = normalizePreviewText(title);
-            let cleanBody = normalizePreviewText(options ? (options.body || '') : '');
-            let rawThumb = '';
-            let thumbEl = null;
-            if (options) {
-              if (options.image && !isIgnoredMediaUrl(options.image)) rawThumb = options.image;
-              else if (options.icon && !isIgnoredMediaUrl(options.icon)) rawThumb = options.icon;
-            }
-            if (!cleanTitle || !cleanBody || !rawThumb) {
-              const fallback = getLatestDomPreview();
-              if (!cleanTitle && fallback.latestChatTitle) cleanTitle = fallback.latestChatTitle;
-              if (!cleanBody && fallback.latestMessageText) cleanBody = fallback.latestMessageText;
-              if (!rawThumb && fallback.latestThumbnailUrl) {
-                rawThumb = fallback.latestThumbnailUrl;
-                thumbEl = fallback.latestThumbnailEl || null;
-              }
-            }
-            resolveThumbnailUrlAsync(rawThumb, thumbEl, function(resolvedThumb) {
+            const meta = resolveNotificationMetadata(title, options);
+            resolveThumbnailUrlAsync(meta.rawThumb, meta.thumbEl, function(resolvedThumb) {
               try {
                 if (window.chrome && window.chrome.webview && typeof window.chrome.webview.postMessage === 'function') {
                   window.chrome.webview.postMessage({
                     channel: 'NotificationChannel',
                     type: 'NOTIFICATION_RECEIVED',
                     id: id,
-                    title: cleanTitle,
-                    body: cleanBody,
+                    title: meta.cleanTitle,
+                    body: meta.cleanBody,
                     icon: options ? (options.icon || '') : '',
                     thumbnailUrl: resolvedThumb || '',
                     bridgeToken: __bridgeToken
@@ -391,30 +557,16 @@
         this._listeners = {};
 
         try {
-          let cleanTitle = normalizePreviewText(this.title);
-          let cleanBody = normalizePreviewText(this.options.body || '');
-          let rawThumb = '';
-          let thumbEl = null;
-          if (this.options.image && !isIgnoredMediaUrl(this.options.image)) rawThumb = this.options.image;
-          else if (this.options.icon && !isIgnoredMediaUrl(this.options.icon)) rawThumb = this.options.icon;
-          if (!cleanTitle || !cleanBody || !rawThumb) {
-            const fallback = getLatestDomPreview();
-            if (!cleanTitle && fallback.latestChatTitle) cleanTitle = fallback.latestChatTitle;
-            if (!cleanBody && fallback.latestMessageText) cleanBody = fallback.latestMessageText;
-            if (!rawThumb && fallback.latestThumbnailUrl) {
-              rawThumb = fallback.latestThumbnailUrl;
-              thumbEl = fallback.latestThumbnailEl || null;
-            }
-          }
-          resolveThumbnailUrlAsync(rawThumb, thumbEl, function(resolvedThumb) {
+          const meta = resolveNotificationMetadata(this.title, this.options);
+          resolveThumbnailUrlAsync(meta.rawThumb, meta.thumbEl, function(resolvedThumb) {
             try {
               if (window.chrome && window.chrome.webview && typeof window.chrome.webview.postMessage === 'function') {
                 window.chrome.webview.postMessage({
                   channel: 'NotificationChannel',
                   type: 'NOTIFICATION_RECEIVED',
                   id: self.id,
-                  title: cleanTitle,
-                  body: cleanBody,
+                  title: meta.cleanTitle,
+                  body: meta.cleanBody,
                   icon: self.options.icon || '',
                   thumbnailUrl: resolvedThumb || '',
                   bridgeToken: __bridgeToken
@@ -546,6 +698,7 @@
     let latestMessageText = '';
     let latestThumbnailUrl = '';
     let latestThumbnailEl = null;
+    let firstMutedFallback = null;
     try {
       // 1. Badge chat Telegram Web (Web A, Web K, Web Z)
       const tgChatSelectors = [
@@ -566,25 +719,27 @@
       if (tgElements && tgElements.length > 0) {
         const seen = new Set();
         tgElements.forEach(el => {
-          // Ignora icone di fissaggio in alto (pin 📌) o elementi decorativi
+          // Ignore pin icons, reactions, and folder/sidebar tab badges
           if (el.querySelector('.icon-pin, [class*="pin"], .icon-reaction') || el.classList.contains('icon-pin')) return;
+          if (typeof el.closest === 'function' && el.closest('.folders-tabs, .TabList, .Tab, .tabs-tab, .sidebar-header')) return;
 
-          const container = el.closest('.ListItem, .rp, .chatlist-chat, [data-peer-id], li') || el;
-          if (seen.has(container)) return;
+          const container = typeof el.closest === 'function' ? el.closest('.ListItem.Chat, .ListItem, .rp, .chatlist-chat, [data-peer-id], li') : null;
+          if (!container || seen.has(container)) return;
           seen.add(container);
 
           const rawText = (el.textContent || '').trim();
           const digits = rawText.replace(/[^\d]/g, '');
           const isExplicitUnread = el.classList.contains('unread') || el.classList.contains('Badge') || el.classList.contains('dialog-subtitle-badge') || (el.getAttribute('class') || '').includes('unread');
+          const isMuted = el.classList.contains('muted') || container.classList.contains('muted');
 
           // Extract chat title and message preview without trailing badge digits
           let chatTitle = '';
           let messagePreview = '';
           let thumb = { url: '', imgEl: null };
           try {
-            const titleEl = container.querySelector('.peer-title, .title, .dialog-title, .user-title, h3, .name, [class*="title"]');
+            const titleEl = container.querySelector('.fullName, .peer-title, .title h3, .title, .dialog-title, .user-title, h3, .name');
             if (titleEl) chatTitle = extractTextWithoutBadges(titleEl);
-            const prevEl = container.querySelector('.dialog-subtitle-message, .last-message, .dialog-subtitle, .subtitle, [class*="subtitle"], [class*="message"]');
+            const prevEl = container.querySelector('.dialog-subtitle-message, .last-message-summary, .last-message, .user-last-message, .dialog-subtitle-span, .dialog-subtitle, .subtitle, [class*="subtitle"], [class*="last-message"]');
             if (prevEl) {
               const candidate = extractTextWithoutBadges(prevEl);
               if (candidate && candidate !== chatTitle) {
@@ -598,11 +753,15 @@
             }
           } catch(e) {}
 
-          if (!latestChatTitle && chatTitle) {
-            latestChatTitle = chatTitle;
-            latestMessageText = messagePreview;
-            latestThumbnailUrl = thumb.url;
-            latestThumbnailEl = thumb.imgEl;
+          if (chatTitle && !isGenericPlatformTitle(chatTitle)) {
+            if (!isMuted && !latestChatTitle) {
+              latestChatTitle = chatTitle;
+              latestMessageText = messagePreview;
+              latestThumbnailUrl = thumb.url;
+              latestThumbnailEl = thumb.imgEl;
+            } else if (!firstMutedFallback) {
+              firstMutedFallback = { chatTitle: chatTitle, messagePreview: messagePreview, thumb: thumb };
+            }
           }
 
           if (digits) {
@@ -629,6 +788,13 @@
             });
           }
         });
+      }
+
+      if (!latestChatTitle && firstMutedFallback) {
+        latestChatTitle = firstMutedFallback.chatTitle;
+        latestMessageText = firstMutedFallback.messagePreview;
+        latestThumbnailUrl = firstMutedFallback.thumb.url;
+        latestThumbnailEl = firstMutedFallback.thumb.imgEl;
       }
 
       // 2. Se non ci sono badge nelle chat visibili (chat list virtualizzata o chiusa), fallback sui tab cartella (solo se contengono numeri > 0)
@@ -704,6 +870,19 @@
         waElements.forEach(el => {
           if (seenWa.has(el)) return;
           seenWa.add(el);
+
+          // Skip chat-list filter tabs/buttons (e.g. "Non letti" / "Unread" filter pill above #pane-side)
+          if (typeof el.closest === 'function' && el.closest('[role="tablist"], [data-testid="chat-list-filters"], header, button[aria-pressed]')) {
+            return;
+          }
+
+          // Always resolve the full chat row container before falling back to inner tabindex/layout wrappers
+          const container = (typeof el.closest === 'function'
+            ? (el.closest('[data-testid="cell-frame-container"], [role="listitem"], [role="row"]') ||
+               el.closest('div._ak72, div._ak7l, div[tabindex="-1"]'))
+            : null);
+          if (!container) return;
+
           const txt = (el.textContent || '').trim().replace(/[^\d]/g, '');
           const aria = (el.getAttribute('aria-label') || '').trim();
           let num = 0;
@@ -720,21 +899,15 @@
           }
 
           if (!latestChatTitle) {
-            const container = el.closest('[data-testid="cell-frame-container"], [role="row"], [role="listitem"], div._ak72, div._ak7l, div[tabindex="-1"]') || (el.parentElement ? el.parentElement.parentElement : null);
-            if (container) {
-              const titleEl = container.querySelector('[data-testid="cell-frame-title"] span, span[title][dir="auto"], span[title], span[dir="auto"]');
-              if (titleEl) {
-                latestChatTitle = normalizePreviewText(titleEl.getAttribute('title') || extractElementText(titleEl) || '');
+            const rowTitle = extractWhatsAppRowTitle(container, el);
+            if (rowTitle && !isGenericPlatformTitle(rowTitle)) {
+              latestChatTitle = rowTitle;
+              const rowPreview = extractWhatsAppRowPreview(container, latestChatTitle, el);
+              if (rowPreview) {
+                latestMessageText = rowPreview;
               }
-              const secWrap = container.querySelector('[data-testid="cell-frame-secondary"]');
-              const secEl = container.querySelector('[data-testid="cell-frame-secondary"] span[dir="ltr"], [data-testid="cell-frame-secondary"] span[dir="auto"], [data-testid="cell-frame-secondary"] span[title], [data-testid="cell-frame-secondary"] span, [data-testid="last-msg-status"] + span');
-              if (secEl) {
-                const secText = normalizePreviewText(secEl.getAttribute('title') || extractTextWithoutBadges(secEl) || '');
-                if (secText && secText !== latestChatTitle) {
-                  latestMessageText = secText;
-                }
-              }
-              const thumb = extractThumbnailFromContainer(secWrap || secEl);
+              const secWrap = container.querySelector('[data-testid="cell-frame-secondary"], ._ak8k, ._ak8j');
+              const thumb = extractThumbnailFromContainer(secWrap || container);
               if (thumb.url) {
                 latestThumbnailUrl = thumb.url;
                 latestThumbnailEl = thumb.imgEl;
@@ -742,6 +915,25 @@
             }
           }
         });
+      }
+
+      // Secondary WhatsApp row scan when unread badges use alternate attributes inside #pane-side
+      if (!latestChatTitle) {
+        const rows = document.querySelectorAll('#pane-side [role="listitem"], #pane-side [role="row"], #pane-side [data-testid="cell-frame-container"]');
+        for (let i = 0; i < rows.length; i++) {
+          const row = rows[i];
+          const marker = row.querySelector('[data-testid*="unread"], [data-icon*="unread"], [aria-label*="non lett" i], [aria-label*="unread" i], [aria-label*="messagg" i], [aria-label*="message" i]');
+          if (!marker) continue;
+          const rowTitle = extractWhatsAppRowTitle(row, marker);
+          if (rowTitle && !isGenericPlatformTitle(rowTitle)) {
+            latestChatTitle = rowTitle;
+            if (!latestMessageText) {
+              latestMessageText = extractWhatsAppRowPreview(row, latestChatTitle, marker);
+            }
+            if (count === 0) count = 1;
+            break;
+          }
+        }
       }
     } catch(e) {}
     return { count: count, latestChatTitle: latestChatTitle, latestMessageText: latestMessageText, latestThumbnailUrl: latestThumbnailUrl, latestThumbnailEl: latestThumbnailEl };
@@ -754,6 +946,7 @@
     let latestMessageText = '';
     let latestThumbnailUrl = '';
     let latestThumbnailEl = null;
+    let guildTitleFallback = '';
     try {
       const discordMentionSelectors = [
         'div[class*="numberBadge"]',
@@ -774,21 +967,31 @@
           seen.add(el);
           const rawText = (el.textContent || '').trim();
           const digits = rawText.replace(/[^\d]/g, '');
+          let candidateTitle = '';
+          let isGuild = false;
 
-          if (!latestChatTitle) {
-            const item = el.closest('a[data-list-item-id], [data-list-item-id], [aria-label], li');
-            if (item) {
-              const ariaLabel = item.getAttribute('aria-label') || '';
-              const cleaned = cleanDiscordChannelLabel(ariaLabel);
-              if (cleaned) {
-                latestChatTitle = cleaned;
-              } else {
-                const nameEl = item.querySelector('[class*="name"], [class*="title"], span');
-                if (nameEl) {
-                  const candidate = extractTextWithoutBadges(nameEl);
-                  if (candidate && !/^\d+$/.test(candidate)) latestChatTitle = candidate;
-                }
+          const item = el.closest('a[data-list-item-id], [data-list-item-id], [aria-label], li');
+          if (item) {
+            const listItemId = item.getAttribute('data-list-item-id') || '';
+            isGuild = listItemId.startsWith('guildsnav___');
+            const ariaLabel = item.getAttribute('aria-label') || '';
+            const cleaned = cleanDiscordChannelLabel(ariaLabel);
+            if (cleaned) {
+              candidateTitle = cleaned;
+            } else {
+              const nameEl = item.querySelector('[class*="name"], [class*="title"], span');
+              if (nameEl) {
+                const candidate = extractTextWithoutBadges(nameEl);
+                if (candidate && !/^\d+$/.test(candidate)) candidateTitle = candidate;
               }
+            }
+          }
+
+          if (candidateTitle && !isGenericPlatformTitle(candidateTitle)) {
+            if (!isGuild && !latestChatTitle) {
+              latestChatTitle = candidateTitle;
+            } else if (!guildTitleFallback) {
+              guildTitleFallback = candidateTitle;
             }
           }
 
@@ -797,7 +1000,7 @@
             if (!isNaN(n) && n > 0) {
               count += n;
               debugItems.push({
-                chatTitle: latestChatTitle || 'Discord Mention',
+                chatTitle: candidateTitle || 'Discord Mention',
                 count: n,
                 rawText: rawText,
                 classes: el.className
@@ -835,7 +1038,7 @@
         }
       }
 
-      // Extract latest visible message preview and media thumbnail when a Discord channel/DM is open
+      // Extract latest visible message preview, author fallback, and media thumbnail when a Discord channel/DM is open
       if (count > 0) {
         const msgNodes = document.querySelectorAll('li[id^="chat-messages-"] [id^="message-content-"], [class*="messageContent"]');
         if (msgNodes && msgNodes.length > 0) {
@@ -845,12 +1048,23 @@
             if (lastMsg) latestMessageText = lastMsg;
           }
           const msgScope = (typeof lastNode.closest === 'function' ? lastNode.closest('li[id^="chat-messages-"], [class*="message__"], [class*="message-"]') : null) || lastNode;
+          if (!latestChatTitle && msgScope && typeof msgScope.querySelector === 'function') {
+            const authorEl = msgScope.querySelector('[id^="message-username-"], [class*="username"]');
+            if (authorEl) {
+              const authorName = extractTextWithoutBadges(authorEl);
+              if (authorName && !isGenericPlatformTitle(authorName)) latestChatTitle = authorName;
+            }
+          }
           const thumb = extractThumbnailFromContainer(msgScope);
           if (thumb.url) {
             latestThumbnailUrl = thumb.url;
             latestThumbnailEl = thumb.imgEl;
           }
         }
+      }
+
+      if (!latestChatTitle && guildTitleFallback) {
+        latestChatTitle = guildTitleFallback;
       }
     } catch(e) {}
     return { count: count, items: debugItems, latestChatTitle: latestChatTitle, latestMessageText: latestMessageText, latestThumbnailUrl: latestThumbnailUrl, latestThumbnailEl: latestThumbnailEl };
@@ -900,13 +1114,22 @@
     if (!latestChatTitle && titleMatch) {
       let cleanedTitle = title.replace(/[\(\[]\d+\+?[\)\]]/, '').trim();
       cleanedTitle = cleanedTitle.replace(/\s*[\-\|]\s*Discord$/i, '').trim();
-      if (cleanedTitle && cleanedTitle.toLowerCase() !== 'whatsapp' && cleanedTitle.toLowerCase() !== 'telegram' && cleanedTitle.toLowerCase() !== 'discord') {
+      if (cleanedTitle && !isGenericPlatformTitle(cleanedTitle)) {
         latestChatTitle = cleanedTitle;
       }
     }
 
     // Preferisci il massimo tra il conteggio estratto dal titolo, i badge del DOM e la Badging API
     const effectiveCount = Math.max(titleCount, domCount, appBadgeCount);
+    if (effectiveCount > 0 && (!latestChatTitle || !latestMessageText)) {
+      const active = getActiveChatFallback();
+      if (!latestChatTitle && active.title) latestChatTitle = active.title;
+      if (!latestMessageText && active.message) latestMessageText = active.message;
+      if (!latestThumbnailUrl && active.thumb && active.thumb.url) {
+        latestThumbnailUrl = active.thumb.url;
+        latestThumbnailEl = active.thumb.imgEl || null;
+      }
+    }
     const now = Date.now();
 
     if (effectiveCount !== lastReportedUnreadCount || (effectiveCount > 0 && (now - lastHeartbeatTime > 3000))) {

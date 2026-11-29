@@ -1988,9 +1988,9 @@ Module SessionTests
         Check(LocalAuthPolicy.ShouldAttachBearerToken("http://127.0.0.1:18900/api/chat", opaqueToken), "ShouldAttachBearerToken allows opaque API token on API endpoint")
 
         ' =====================================================================
-        ' TASK-0129 / TASK-0134 / TASK-0137 / TASK-0138: Version & UI Regression Checks
+        ' TASK-0129 / TASK-0134 / TASK-0137 / TASK-0138 / TASK-0139: Version & UI Regression Checks
         ' =====================================================================
-        Check(Constants.AppVersion = "1.5.16-beta", "Constants.AppVersion bumped to 1.5.16-beta")
+        Check(Constants.AppVersion = "1.5.17-beta", "Constants.AppVersion bumped to 1.5.17-beta")
 
         Dim supportedLangs = {"en", "it", "fr", "es", "de"}
         Dim aboutLinkKeys = {"github_repository", "view_releases", "report_issue"}
@@ -2157,5 +2157,15 @@ Module SessionTests
         Dim imageOnlyPayload = NotificationPayloadPolicy.ResolvePopupPayload("Anna", "", "Personal TG", "Telegram", 1, "New message received", "{count} unread messages", validPngDataUrl, "Sent an image")
         Check(imageOnlyPayload.Body = "Sent an image", "ResolvePopupPayload uses localized image fallback when caption is empty")
         Check(imageOnlyPayload.ThumbnailUrl = validPngDataUrl, "ResolvePopupPayload preserves sanitized thumbnail data URI")
+
+        ' =====================================================================
+        ' TASK-0139: Sender Extraction Fallback for Generic Notification Titles
+        ' =====================================================================
+        Dim splitWaPayload = NotificationPayloadPolicy.ResolvePopupPayload("WhatsApp", "Marco Bianchi: Ci vediamo alle 19", "WhatsApp", "WhatsApp")
+        Check(splitWaPayload.Title = "Marco Bianchi", "ResolvePopupPayload extracts sender from body when title is generic 'WhatsApp'")
+        Check(splitWaPayload.Body = "Ci vediamo alle 19", "ResolvePopupPayload strips extracted sender prefix from body")
+
+        Dim urlBodyPayload = NotificationPayloadPolicy.ResolvePopupPayload("Telegram", "https://example.com/chat", "Work TG", "Telegram")
+        Check(urlBodyPayload.Title = "Telegram", "ResolvePopupPayload does not treat https:// URL prefix as sender")
     End Function
 End Module

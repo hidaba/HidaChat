@@ -5,6 +5,16 @@
 
 ---
 
+## [1.5.17-beta] - 2026-11-29
+
+### Pre-release / Beta — Correzione Estrazione Mittente e Anteprima Messaggio nei Popup WhatsApp e Telegram
+- **Estrazione Mittente e Anteprima Notifiche (`Scripts/notification.js`, `NotificationPayloadPolicy.vb`, `AppAccounts.vb`, `Constants.vb`, `Tests/notification.test.cjs`, `Tests/SessionTests.vb` — TASK-0139)**:
+  - **Corretto** il rilevamento chat non lette su WhatsApp Web (`scanWhatsAppUnread`) escludendo i filtri in alto (`[role="tablist"]`, `"Non letti"` / `"Unread"`), risolvendo i contenitori completi `[role="listitem"]` / `[role="row"]` prima dei wrapper interni `[tabindex="-1"]`, supportando le classi moderne (`_ak8q`, `_ak8k`, `_ak8o`, `_ak8j`) oltre ai selettori `data-testid`, ed escludendo span vuoti, contatori e orari.
+  - **Corretto** il rilevamento chat non lette su Telegram Web (`scanTelegramUnreadCount`) escludendo i badge delle cartelle (`.TabList`, `.folders-tabs`, `.Tab`), dando priorità alle chat non silenziate rispetto a quelle silenziate, rimuovendo la wildcard `[class*="title"]` che poteva intercettare `.subtitle` e aggiungendo i selettori `.last-message-summary` / `.user-last-message`.
+  - **Aggiunto** fallback sulla chat attiva aperta (`getActiveChatFallback`) e rilevamento di titoli/testi generici (`isGenericPlatformTitle`, `isGenericMessageBody` e separazione `"Mittente: messaggio"` sia in `notification.js` che in `NotificationPayloadPolicy.ResolvePopupPayload`) così da mostrare sempre mittente e testo reale anziché solo `"WhatsApp"`/`"Telegram"` o `"Nuovo messaggio ricevuto"`.
+  - **Migliorato** il rilevamento Discord (`scanDiscordUnread`) dando priorità a DM e canali rispetto alle icone dei server e utilizzando l'autore dell'ultimo messaggio come fallback.
+  - **Aggiunto** test di regressione in `Tests/notification.test.cjs` e `Tests/SessionTests.vb` (1260 asserzioni superate).
+
 ## [1.5.16-beta] - 2026-11-28
 
 ### Pre-release / Beta — Restyling Intestazione Popup Chat, Anteprima e Miniature Emoji/Immagini

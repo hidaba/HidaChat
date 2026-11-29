@@ -1909,23 +1909,23 @@ Public Class AppAccounts
                 thumbnailUrl = thumbNode.GetString()
             End If
 
-            Try
-                Dim builder As New ToastContentBuilder()
-                builder.AddText(title)
-                builder.AddText(body)
-                builder.AddArgument("accountId", Id)
-                builder.AddArgument("notificationId", notificationId)
-                builder.Show(Sub(toast) toast.SuppressPopup = settings.ShowMessagePopup)
-            Catch ex As Exception
-                Debug.WriteLine($"Failed to show toast notification: {ex.Message}")
-            End Try
-
             _lastNotificationTime = DateTime.UtcNow
             Dim loc = settings?.Localizations
             Dim newMsgFallback = If(loc IsNot Nothing, loc.Get("popup_new_message"), "New message received")
             Dim unreadFallback = If(loc IsNot Nothing, loc.Get("popup_unread_messages"), "{count} unread messages")
             Dim imgMsgFallback = If(loc IsNot Nothing, loc.Get("popup_image_message"), "Sent an image")
             Dim payload = NotificationPayloadPolicy.ResolvePopupPayload(title, body, Name, Platform, 1, newMsgFallback, unreadFallback, thumbnailUrl, imgMsgFallback)
+
+            Try
+                Dim builder As New ToastContentBuilder()
+                builder.AddText(payload.Title)
+                builder.AddText(payload.Body)
+                builder.AddArgument("accountId", Id)
+                builder.AddArgument("notificationId", notificationId)
+                builder.Show(Sub(toast) toast.SuppressPopup = settings.ShowMessagePopup)
+            Catch ex As Exception
+                Debug.WriteLine($"Failed to show toast notification: {ex.Message}")
+            End Try
 
             If settings.ShowMessagePopup Then
                 Try

@@ -148,6 +148,19 @@ Public Module NotificationPayloadPolicy
     End Function
 
     ''' <summary>
+    ''' Returns True if the provided title is empty or merely repeats a generic platform/app label instead of a sender name.
+    ''' </summary>
+    Private Function IsGenericPlatformTitle(title As String, def As PlatformDefinition) As Boolean
+        If String.IsNullOrWhiteSpace(title) Then Return True
+        Dim normalized = title.Trim()
+        If String.Equals(normalized, def.Id, StringComparison.OrdinalIgnoreCase) Then Return True
+        If String.Equals(normalized, def.DisplayName, StringComparison.OrdinalIgnoreCase) Then Return True
+        Return String.Equals(normalized, "WhatsApp Web", StringComparison.OrdinalIgnoreCase) OrElse
+               String.Equals(normalized, "Telegram Web", StringComparison.OrdinalIgnoreCase) OrElse
+               String.Equals(normalized, "HidaChat", StringComparison.OrdinalIgnoreCase)
+    End Function
+
+    ''' <summary>
     ''' Resolves final title, body, platform, avatar initials, and media/emoji miniature metadata for MessagePopup.
     ''' </summary>
     Public Function ResolvePopupPayload(
@@ -165,6 +178,22 @@ Public Module NotificationPayloadPolicy
         Dim resolvedPlatform = def.Id
 
         Dim cleanTitle = NormalizePreviewText(rawTitle, 120)
+        Dim cleanBody = NormalizePreviewText(rawBody, 240)
+
+        If IsGenericPlatformTitle(cleanTitle, def) AndAlso Not String.IsNullOrEmpty(cleanBody) Then
+            Dim colonMatch = Regex.Match(cleanBody, "^([^:\r\n]{1,48}):\s+(.+)$")
+            If colonMatch.Success Then
+                Dim candidateSender = colonMatch.Groups(1).Value.Trim()
+                Dim candidateRest = colonMatch.Groups(2).Value.Trim()
+                If Not String.IsNullOrEmpty(candidateSender) AndAlso
+                   Not String.IsNullOrEmpty(candidateRest) AndAlso
+                   Not Regex.IsMatch(candidateSender, "^https?$", RegexOptions.IgnoreCase) Then
+                    cleanTitle = NormalizePreviewText(candidateSender, 120)
+                    cleanBody = NormalizePreviewText(candidateRest, 240)
+                End If
+            End If
+        End If
+
         If String.IsNullOrEmpty(cleanTitle) Then
             cleanTitle = NormalizePreviewText(accountName, 120)
         End If
@@ -174,7 +203,6 @@ Public Module NotificationPayloadPolicy
 
         Dim cleanThumb = SanitizeThumbnailUrl(rawThumbnailUrl)
 
-        Dim cleanBody = NormalizePreviewText(rawBody, 240)
         If String.IsNullOrEmpty(cleanBody) Then
             If Not String.IsNullOrEmpty(cleanThumb) Then
                 cleanBody = If(String.IsNullOrWhiteSpace(imageMessageFallback), "Sent an image", imageMessageFallback)

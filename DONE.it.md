@@ -3,6 +3,16 @@
 [![Italiano](https://img.shields.io/badge/Lingua-Italiano-green.svg)](DONE.it.md)
 [![English](https://img.shields.io/badge/Language-English-blue.svg)](DONE.md)
 
+## 2026-11-29
+
+- [x] **TASK-0139** [Alta] Correzione mittente mancante e testo generico "Nuovo messaggio ricevuto" nei popup WhatsApp e Telegram
+  - Risultato:
+    - Aggiornato `Scripts/notification.js` per escludere i pulsanti filtro di WhatsApp (`[role="tablist"]`, `"Non letti"` / `"Unread"`), risolvere i contenitori completi `[role="listitem"]` / `[role="row"]` prima dei wrapper interni `[tabindex="-1"]`, estrarre titolo e anteprima anche dalle classi moderne (`_ak8q`, `_ak8k`, `_ak8o`, `_ak8j`) oltre che dai `data-testid`, ignorando span vuoti, orari e contatori.
+    - Aggiornato `scanTelegramUnreadCount()` in `Scripts/notification.js` per ignorare i badge delle cartelle (`.TabList`, `.folders-tabs`, `.Tab`), preferire le chat non silenziate rispetto a quelle silenziate, evitare che `[class*="title"]` intercetti `.subtitle` e supportare `.last-message-summary` / `.user-last-message`.
+    - Aggiunti `getActiveChatFallback()`, `isGenericPlatformTitle()`, `isGenericMessageBody()` e la separazione `"Mittente: messaggio"` in `Scripts/notification.js` e `NotificationPayloadPolicy.ResolvePopupPayload`, allineando anche i Toast Windows in `AppAccounts.vb`.
+    - Aggiornata la versione a `1.5.17-beta` in `Constants.vb` e aggiunti i test di regressione in `Tests/notification.test.cjs` e `Tests/SessionTests.vb`.
+  - Verifica: Superati `node Tests/notification.test.cjs` (8 scenari tra DOM WhatsApp legacy e `_ak8q`/`_ak8k`, fallback `#main header`, Telegram Web A con cartelle/chat silenziate/chat attiva, Discord, miniature emoji/immagini e sostituzione di `"Nuovo messaggio ricevuto"`), `dotnet build HidaChat.vbproj` (0 avvisi, 0 errori) e `Tests/HidaChat.SessionTests.vbproj` (1260 asserzioni di regressione superate con 0 errori).
+
 ## 2026-11-27
 
 - [x] **TASK-0138** [Media] Restyling MessagePopup con logo piattaforma in alto, intestazione senza duplicati, anteprima messaggio e miniature emoji/immagini

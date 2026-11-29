@@ -5,6 +5,16 @@
 
 ---
 
+## [1.5.17-beta] - 2026-11-29
+
+### Pre-release / Beta — Fix Sender & Message Preview Extraction in WhatsApp and Telegram Popups
+- **Notification Sender & Preview Extraction (`Scripts/notification.js`, `NotificationPayloadPolicy.vb`, `AppAccounts.vb`, `Constants.vb`, `Tests/notification.test.cjs`, `Tests/SessionTests.vb` — TASK-0139)**:
+  - **Fixed** WhatsApp Web unread row extraction (`scanWhatsAppUnread`) by excluding chat-list filter tabs (`[role="tablist"]`, `"Non letti"` / `"Unread"`), resolving full `[role="listitem"]` / `[role="row"]` containers before inner `[tabindex="-1"]` wrappers, supporting modern obfuscated classes (`_ak8q`, `_ak8k`, `_ak8o`, `_ak8j`) alongside legacy `data-testid` attributes, and ignoring empty/numeric/timestamp spans.
+  - **Fixed** Telegram Web unread extraction (`scanTelegramUnreadCount`) by excluding folder tab badges (`.TabList`, `.folders-tabs`, `.Tab`), preferring unmuted unread chats over muted channels, removing the `[class*="title"]` wildcard that could match `.subtitle`, and adding `.last-message-summary` / `.user-last-message` preview selectors.
+  - **Added** active-chat DOM fallback (`getActiveChatFallback`) and generic title/body detection (`isGenericPlatformTitle`, `isGenericMessageBody`, and `"Sender: message"` body splitting in both `notification.js` and `NotificationPayloadPolicy.ResolvePopupPayload`) so notifications with placeholder titles (`"WhatsApp"`, `"Telegram"`, `"Discord"`) or bodies (`"Nuovo messaggio ricevuto"`, `"New message"`) resolve the real sender name and message preview.
+  - **Improved** Discord unread extraction (`scanDiscordUnread`) to prioritize DM/channel badges over server guild icons and fall back to the latest message author username.
+  - **Added** regression tests in `Tests/notification.test.cjs` and `Tests/SessionTests.vb` (1260 passing assertions).
+
 ## [1.5.16-beta] - 2026-11-28
 
 ### Pre-release / Beta — Redesigned Chat Popup Header, Preview & Emoji/Image Miniatures

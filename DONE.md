@@ -3,6 +3,16 @@
 [![English](https://img.shields.io/badge/Language-English-blue.svg)](DONE.md)
 [![Italiano](https://img.shields.io/badge/Lingua-Italiano-green.svg)](DONE.it.md)
 
+## 2026-11-29
+
+- [x] **TASK-0139** [High] Fix missing sender name and generic "New message received" fallback in WhatsApp and Telegram popups
+  - Result:
+    - Updated `Scripts/notification.js` to exclude WhatsApp filter tabs (`[role="tablist"]`, `"Non letti"` / `"Unread"`), resolve full `[role="listitem"]` / `[role="row"]` containers before inner `[tabindex="-1"]` wrappers, extract titles/previews from modern WhatsApp classes (`_ak8q`, `_ak8k`, `_ak8o`, `_ak8j`) as well as `data-testid` attributes, and skip empty/timestamp/numeric spans.
+    - Updated `scanTelegramUnreadCount()` in `Scripts/notification.js` to skip folder tab badges (`.TabList`, `.folders-tabs`, `.Tab`), prefer unmuted unread chats over muted chats, avoid `[class*="title"]` matching `.subtitle`, and support `.last-message-summary` / `.user-last-message`.
+    - Added `getActiveChatFallback()`, `isGenericPlatformTitle()`, `isGenericMessageBody()`, and `"Sender: message"` body splitting across `Scripts/notification.js` and `NotificationPayloadPolicy.ResolvePopupPayload`, plus toast title/body alignment in `AppAccounts.vb`.
+    - Bumped version to `1.5.17-beta` in `Constants.vb` and added regression tests in `Tests/notification.test.cjs` and `Tests/SessionTests.vb`.
+  - Verification: Passed `node Tests/notification.test.cjs` (8 scenarios covering WhatsApp legacy & `_ak8q`/`_ak8k` DOM, `#main header` fallback, Telegram Web A folder/muted/active chat fallbacks, Discord, emoji/image extraction, and generic `"Nuovo messaggio ricevuto"` replacement), `dotnet build HidaChat.vbproj` (0 warnings, 0 errors), and `Tests/HidaChat.SessionTests.vbproj` (1260 regression assertions passing with 0 errors).
+
 ## 2026-11-27
 
 - [x] **TASK-0138** [Medium] Redesign MessagePopup with top platform logo, non-redundant header, message preview, and emoji/image miniatures
