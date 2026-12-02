@@ -5,6 +5,24 @@
 
 ---
 
+## [1.6.0] - 2026-12-02
+
+### Stable Release — Fluent Design System Modernization, Enhanced Chat Popups, Resilient Updater & Multi-PC Security
+- **Main Implementations & UI Modernization**:
+  - **Added** a centralized Fluent Design System (`UI/Theme/DesignTokens.vb`, `ThemeManager.vb`, `UI/Themes/FluentLight.xaml`, `FluentDark.xaml`, `ModernControls.xaml`, `UI/Icons/IconManager.vb`) with 12 reusable WPF controls (`UI/Controls/`), Light/Dark/System themes, customizable accent color presets persisted portably in `data/ui_theme.json`, and an interactive `--ui-showcase` window (TASK-0130, TASK-0132).
+  - **Changed** `MainWindow`, `SettingsWindow` (2-column categorized layout with 7 panels), `BulkSenderWindow` (with live `SearchBox` contact filtering), `MessagePopup`, and all 6 modal/progress dialogs to use hardware-accelerated `WindowChrome` and `{DynamicResource ...}` semantic tokens, eliminating `AllowsTransparency` + `DropShadowEffect` and hardcoded hex colors with full High DPI and keyboard accessibility support (TASK-0123, TASK-0129, TASK-0132, TASK-0133).
+  - **Improved** `MessagePopup` in-app notifications (`MessagePopup.xaml`, `NotificationPayloadPolicy.vb`, `Scripts/notification.js`) with top-left platform vector logos, non-redundant headers, 2-line ellipsis message previews with tooltips, 42x42 media/sticker/emoji miniatures, and localized fallbacks across all 5 languages (`en`, `it`, `fr`, `es`, `de`) (TASK-0109, TASK-0138).
+  - **Added** dedicated OTA streaming download client (`UpdateDownloadPolicy.vb`), safety binary backup and automatic rollback with app relaunch on update failure (`UpdateBackupPolicy.vb`), and resilient batch updater script generation with UTF-8 codepage and path normalization (`UpdateScriptPolicy.vb`) (TASK-0091, TASK-0092, TASK-0117, TASK-0119).
+- **Security & Reliability**:
+  - **Security**: Restored standard HTTPS TLS certificate and hostname validation in `tsnetd/main.go` and `TlsCertificatePolicy.vb`, adding Custom Root CA, SHA-256 certificate pinning, explicit `AllowInsecureTls` opt-in, and clear TLS vs reachability error discrimination (TASK-0082).
+  - **Security**: Added expired token detection and auto-healing (`LocalAuthPolicy.vb`, `AccountManager.vb`) to suppress stale `Authorization: Bearer` headers on login endpoints, plus multi-PC network profile sync stale-staging and master-newer export guards (`NetworkProfileSync.vb`) (TASK-0126, TASK-0127).
+- **Main Bugfixes**:
+  - **Fixed** missing sender names and generic `"New message received"` fallbacks in WhatsApp Web, Telegram Web, and Discord popups by filtering tablists/folder badges, supporting modern WhatsApp DOM classes, preferring unmuted chats, and adding active-chat DOM fallbacks (TASK-0139).
+  - **Fixed** runtime `XamlParseException` when opening `BulkSenderWindow` (`TxtContactSearch_SearchChanged` delegate signature) and hardened bulk sender concurrency coordination, async cancellation, and window-closing lifecycle (TASK-0080, TASK-0134).
+  - **Fixed** clipped external link buttons in `AboutWindow` (`WrapPanel` + wider layout), unreadable `tsnet` status badge contrast in Light Mode, stale version text in Settings About panel, and unintended platform changes on `ComboAccountPlatform` mouse wheel scroll (TASK-0125, TASK-0131, TASK-0137).
+  - **Fixed** Google Translate HTTP 429 rate-limit failures using multi-endpoint rotation, realistic browser headers, universal JSON parsing, and request pacing (`TranslationProvider.vb`) (TASK-0128).
+  - **Fixed** Tailscale (`tsnetd`) IPC deadlocks, swapped proxy port collisions (`[18800-18899]` OpenClaw / `[18900-18999]` Hermes), and broad `taskkill` updater interference by enforcing PID-specific termination and orderly `tsnetd` shutdown (TASK-0081, TASK-0118, TASK-0124).
+
 ## [1.5.17-beta] - 2026-11-29
 
 ### Pre-release / Beta — Fix Sender & Message Preview Extraction in WhatsApp and Telegram Popups

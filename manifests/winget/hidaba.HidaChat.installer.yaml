@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
 
 PackageIdentifier: hidaba.HidaChat
-PackageVersion: 1.5.0
+PackageVersion: 1.6.0
 MinimumOSVersion: 10.0.19041.0
 InstallerType: zip
 NestedInstallerType: portable
@@ -10,10 +10,10 @@ NestedInstallerFiles:
     PortableCommandAlias: hidachat
 Commands:
   - hidachat
-ReleaseDate: 2026-11-19
+ReleaseDate: 2026-12-02
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/hidaba/HidaChat/releases/download/v1.5.0/HidaChat-v1.5.0.zip
-    InstallerSha256: 82CDA9CC68A378E5B066A3438C552695A764F428B81EA88FA4E82C596703B545
+    InstallerUrl: https://github.com/hidaba/HidaChat/releases/download/v1.6.0/HidaChat-v1.6.0.zip
+    InstallerSha256: 06756BAAD9139C3A5F280034B2A245A0EF2FCAEA23FF16B52884BAB4756DE3ED
 ManifestType: installer
 ManifestVersion: 1.28.0

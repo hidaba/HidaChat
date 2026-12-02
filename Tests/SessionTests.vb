@@ -1990,7 +1990,7 @@ Module SessionTests
         ' =====================================================================
         ' TASK-0129 / TASK-0134 / TASK-0137 / TASK-0138 / TASK-0139: Version & UI Regression Checks
         ' =====================================================================
-        Check(Constants.AppVersion = "1.5.17-beta", "Constants.AppVersion bumped to 1.5.17-beta")
+        Check(Constants.AppVersion = "1.6.0", "Constants.AppVersion bumped to 1.6.0")
 
         Dim supportedLangs = {"en", "it", "fr", "es", "de"}
         Dim aboutLinkKeys = {"github_repository", "view_releases", "report_issue"}

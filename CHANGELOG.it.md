@@ -5,6 +5,24 @@
 
 ---
 
+## [1.6.0] - 2026-12-02
+
+### Release Stabile — Modernizzazione Fluent Design System, Popup Chat Potenziati, Updater Resiliente e Sicurezza Multi-PC
+- **Principali Implementazioni e Modernizzazione UI**:
+  - **Aggiunto** il Fluent Design System centralizzato (`UI/Theme/DesignTokens.vb`, `ThemeManager.vb`, `UI/Themes/FluentLight.xaml`, `FluentDark.xaml`, `ModernControls.xaml`, `UI/Icons/IconManager.vb`) con 12 controlli WPF riutilizzabili (`UI/Controls/`), temi Chiaro/Scuro/Sistema, preset Colore in evidenza personalizzabili salvati in modo portabile in `data/ui_theme.json` e finestra dimostrativa `--ui-showcase` (TASK-0130, TASK-0132).
+  - **Modificato** `MainWindow`, `SettingsWindow` (layout categorizzato a 2 colonne con 7 pannelli), `BulkSenderWindow` (con filtro contatti live `SearchBox`), `MessagePopup` e tutti e 6 i dialog modali/di avanzamento adottando `WindowChrome` con accelerazione hardware e token semantici `{DynamicResource ...}`, eliminando `AllowsTransparency` + `DropShadowEffect` e i colori hex hardcoded con pieno supporto High DPI e accessibilità da tastiera (TASK-0123, TASK-0129, TASK-0132, TASK-0133).
+  - **Migliorato** le notifiche in-app `MessagePopup` (`MessagePopup.xaml`, `NotificationPayloadPolicy.vb`, `Scripts/notification.js`) con logo vettoriale della piattaforma in alto a sinistra, intestazione non ridondante, anteprima su 2 righe con ellissi e tooltip, miniature 42x42 per immagini/sticker/emoji e fallback localizzati in tutte e 5 le lingue (`en`, `it`, `fr`, `es`, `de`) (TASK-0109, TASK-0138).
+  - **Aggiunto** client dedicato di download OTA in streaming (`UpdateDownloadPolicy.vb`), backup di sicurezza dei binari con rollback automatico e riavvio in caso di errore (`UpdateBackupPolicy.vb`) e generazione resiliente dello script batch di aggiornamento con codepage UTF-8 e normalizzazione dei percorsi (`UpdateScriptPolicy.vb`) (TASK-0091, TASK-0092, TASK-0117, TASK-0119).
+- **Sicurezza e Affidabilità**:
+  - **Sicurezza**: Ripristinata la validazione standard dei certificati HTTPS TLS e degli hostname in `tsnetd/main.go` e `TlsCertificatePolicy.vb`, aggiungendo supporto Custom Root CA, pinning SHA-256, opt-in esplicito `AllowInsecureTls` e distinzione chiara tra errori TLS ed errori di raggiungibilità (TASK-0082).
+  - **Sicurezza**: Aggiunto rilevamento e auto-riparazione dei token scaduti (`LocalAuthPolicy.vb`, `AccountManager.vb`) per sopprimere header `Authorization: Bearer` obsoleti sugli endpoint di login, oltre alle protezioni export per staging obsoleto e Master più recente nella sincronizzazione multi-PC (`NetworkProfileSync.vb`) (TASK-0126, TASK-0127).
+- **Principali Bugfix**:
+  - **Corretto** il mancato rilevamento del mittente e il fallback generico `"Nuovo messaggio ricevuto"` nei popup di WhatsApp Web, Telegram Web e Discord escludendo tablist/badge delle cartelle, supportando le classi DOM moderne di WhatsApp, dando priorità alle chat non silenziate e aggiungendo fallback sulla chat attiva (TASK-0139).
+  - **Corretto** l'errore runtime `XamlParseException` all'apertura di `BulkSenderWindow` (firma delegato `TxtContactSearch_SearchChanged`) e irrobustiti coordinamento della concorrenza, annullamento asincrono e chiusura sicura dell'invio massivo (TASK-0080, TASK-0134).
+  - **Corretto** il troncamento dei pulsanti nella finestra `AboutWindow` (`WrapPanel` + larghezza ampliata), il contrasto illeggibile del badge di stato `tsnet` in tema Chiaro, la versione statica obsoleta nel pannello Info delle Impostazioni e il cambio accidentale di piattaforma allo scorrimento con rotellina su `ComboAccountPlatform` (TASK-0125, TASK-0131, TASK-0137).
+  - **Corretto** gli errori HTTP 429 di Google Translate tramite rotazione multi-endpoint, header browser realistici, parser JSON universale e rate pacing delle richieste (`TranslationProvider.vb`) (TASK-0128).
+  - **Corretto** i deadlock IPC di Tailscale (`tsnetd`), le collisioni/inversioni delle porte proxy (`[18800-18899]` OpenClaw / `[18900-18999]` Hermes) e le interferenze di `taskkill` durante l'aggiornamento grazie alla terminazione mirata per PID e allo shutdown ordinato di `tsnetd` (TASK-0081, TASK-0118, TASK-0124).
+
 ## [1.5.17-beta] - 2026-11-29
 
 ### Pre-release / Beta — Correzione Estrazione Mittente e Anteprima Messaggio nei Popup WhatsApp e Telegram
