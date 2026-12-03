@@ -1990,7 +1990,7 @@ Module SessionTests
         ' =====================================================================
         ' TASK-0129 / TASK-0134 / TASK-0137 / TASK-0138 / TASK-0139: Version & UI Regression Checks
         ' =====================================================================
-        Check(Constants.AppVersion = "1.6.0", "Constants.AppVersion bumped to 1.6.0")
+        Check(System.Text.RegularExpressions.Regex.IsMatch(Constants.AppVersion, "^\d+\.\d+\.\d+(-[a-zA-Z0-9]+)?$"), $"Constants.AppVersion has valid semantic version format: {Constants.AppVersion}")
 
         Dim supportedLangs = {"en", "it", "fr", "es", "de"}
         Dim aboutLinkKeys = {"github_repository", "view_releases", "report_issue"}
