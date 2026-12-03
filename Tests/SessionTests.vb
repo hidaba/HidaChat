@@ -2167,5 +2167,94 @@ Module SessionTests
 
         Dim urlBodyPayload = NotificationPayloadPolicy.ResolvePopupPayload("Telegram", "https://example.com/chat", "Work TG", "Telegram")
         Check(urlBodyPayload.Title = "Telegram", "ResolvePopupPayload does not treat https:// URL prefix as sender")
+
+        ' =====================================================================
+        ' TASK-0116: Tailscale Error Suppression & In-Page Agent Offline Banner
+        ' =====================================================================
+        Dim supState As New TailscalePromptSuppressionState()
+        Dim t0 = New DateTime(2026, 12, 3, 10, 0, 0, DateTimeKind.Utc)
+        Check(Not supState.IsSuppressed, "Suppression state starts unsuppressed")
+        Check(Not supState.OfflineBannerActive, "Offline banner starts inactive")
+        Check(supState.ShouldShowPrompt(t0), "ShouldShowPrompt returns True initially")
+
+        supState.RecordPromptShown(t0)
+        Check(Not supState.ShouldShowPrompt(t0.AddSeconds(3)), "ShouldShowPrompt throttles duplicate prompt within 10 seconds")
+        Check(supState.ShouldShowPrompt(t0.AddSeconds(11)), "ShouldShowPrompt allows prompt after throttle interval when not cancelled")
+
+        Dim cancelAction = supState.HandleDialogResult(retryRequested:=False, openSettingsRequested:=False)
+        Check(cancelAction = TailscaleDialogAction.Cancelled, "HandleDialogResult returns Cancelled when both flags are False")
+        Check(supState.IsSuppressed, "Cancel sets IsSuppressed = True")
+        Check(supState.OfflineBannerActive, "Cancel activates in-page offline banner")
+        Check(Not supState.ShouldShowPrompt(t0.AddMinutes(5)), "Suppressed state blocks repeated automatic error popups indefinitely")
+
+        supState.ResetSuppression()
+        Check(Not supState.IsSuppressed, "ResetSuppression clears IsSuppressed")
+        Check(Not supState.OfflineBannerActive, "ResetSuppression clears OfflineBannerActive")
+        Check(supState.ShouldShowPrompt(t0.AddSeconds(1)), "ResetSuppression clears throttle so manual retry/reload can diagnose immediately")
+
+        Dim retryAction = supState.HandleDialogResult(retryRequested:=True, openSettingsRequested:=False)
+        Check(retryAction = TailscaleDialogAction.Retry, "HandleDialogResult returns Retry when RetryRequested is True")
+        Check(Not supState.IsSuppressed, "Retry keeps suppression disabled")
+
+        supState.HandleDialogResult(retryRequested:=False, openSettingsRequested:=False)
+        Check(supState.IsSuppressed, "Second cancel re-enables suppression")
+        supState.MarkConnected()
+        Check(Not supState.IsSuppressed AndAlso Not supState.OfflineBannerActive, "MarkConnected clears suppression and banner flags")
+
+        Check(TailscaleOfflinePolicy.ShouldIgnoreWebErrorStatus("OperationCanceled"), "ShouldIgnoreWebErrorStatus ignores OperationCanceled")
+        Check(Not TailscaleOfflinePolicy.ShouldIgnoreWebErrorStatus("CannotConnect"), "ShouldIgnoreWebErrorStatus does not ignore CannotConnect")
+        Check(TailscaleOfflinePolicy.IsOfflineBannerUri("about:blank"), "IsOfflineBannerUri detects about:blank")
+        Check(Not TailscaleOfflinePolicy.IsOfflineBannerUri("http://127.0.0.1:18800/"), "IsOfflineBannerUri rejects gateway URL")
+
+        Check(TailscaleOfflinePolicy.IsAuthorizedOfflineBannerMessage(True, True, "about:blank", TailscaleOfflinePolicy.OfflineBannerChannelName),
+              "IsAuthorizedOfflineBannerMessage authorizes AI gateway banner on about:blank")
+        Check(Not TailscaleOfflinePolicy.IsAuthorizedOfflineBannerMessage(False, True, "about:blank", TailscaleOfflinePolicy.OfflineBannerChannelName),
+              "IsAuthorizedOfflineBannerMessage rejects non-AI-gateway platforms")
+        Check(Not TailscaleOfflinePolicy.IsAuthorizedOfflineBannerMessage(True, False, "about:blank", TailscaleOfflinePolicy.OfflineBannerChannelName),
+              "IsAuthorizedOfflineBannerMessage rejects when offline banner is inactive")
+        Check(Not TailscaleOfflinePolicy.IsAuthorizedOfflineBannerMessage(True, True, "https://evil.example/", TailscaleOfflinePolicy.OfflineBannerChannelName),
+              "IsAuthorizedOfflineBannerMessage rejects external source origins")
+        Check(Not TailscaleOfflinePolicy.IsAuthorizedOfflineBannerMessage(True, True, "about:blank", "NotificationChannel"),
+              "IsAuthorizedOfflineBannerMessage rejects non-banner IPC channels from about:blank")
+
+        Dim bannerKeys = {
+            "agent_offline_banner_title",
+            "agent_offline_banner_detail",
+            "agent_offline_banner_detail_generic",
+            "agent_offline_banner_btn_retry",
+            "agent_offline_banner_btn_settings",
+            "agent_offline_banner_status_label",
+            "agent_offline_banner_hint"
+        }
+        For Each lang In supportedLangs
+            Dim locObj = AppLocalizations.CreateForLanguage(lang)
+            For Each bKey In bannerKeys
+                Dim val = locObj.Get(bKey)
+                Check(Not String.IsNullOrWhiteSpace(val) AndAlso val <> bKey, $"Offline banner key '{bKey}' localized in '{lang}': '{val}'")
+            Next
+            Dim detailVal = locObj.Get("agent_offline_banner_detail")
+            Check(detailVal.Contains("{platform}") AndAlso detailVal.Contains("{url}"), $"Offline banner detail preserves placeholders in '{lang}'")
+        Next
+
+        Dim enLocBanner = AppLocalizations.CreateForLanguage("en")
+        Dim hermesDef = PlatformRegistry.Get(ChatPlatform.Hermes)
+        Dim openClawDef = PlatformRegistry.Get(ChatPlatform.OpenClaw)
+        Dim xssAccount = "<script>alert(1)</script>"
+        Dim bannerHtmlDark = TailscaleOfflinePolicy.BuildOfflineBannerHtml(
+            enLocBanner, xssAccount, hermesDef, "https://hermes.tailnet.ts.net:9119",
+            "tailscale_node_unreachable", "hermes.tailnet.ts.net", "tok-123", isDark:=True)
+        Check(bannerHtmlDark.Contains("data-hidachat-offline-banner=""1"""), "BuildOfflineBannerHtml includes offline banner DOM marker")
+        Check(bannerHtmlDark.Contains("hidachat-btn-retry") AndAlso bannerHtmlDark.Contains("hidachat-btn-settings"), "BuildOfflineBannerHtml includes Retry and Settings buttons")
+        Check(bannerHtmlDark.Contains(TailscaleOfflinePolicy.OfflineBannerChannelName), "BuildOfflineBannerHtml posts to OfflineBannerChannel")
+        Check(bannerHtmlDark.Contains("&lt;script&gt;alert(1)&lt;/script&gt;") AndAlso Not bannerHtmlDark.Contains(xssAccount),
+              "BuildOfflineBannerHtml HTML-encodes account names to prevent XSS")
+        Check(bannerHtmlDark.Contains("Agent Offline / Unreachable") AndAlso bannerHtmlDark.Contains("Retry Connection") AndAlso bannerHtmlDark.Contains("Account Settings"),
+              "BuildOfflineBannerHtml includes localized header and interactive action labels")
+
+        Dim bannerHtmlLight = TailscaleOfflinePolicy.BuildOfflineBannerHtml(
+            AppLocalizations.CreateForLanguage("it"), "OpenClaw Lab", openClawDef, "https://claw.tailnet.ts.net",
+            "tailscale_tsnet_stopped", "claw.tailnet.ts.net", "tok-456", isDark:=False)
+        Check(bannerHtmlLight.Contains("Agente Offline / Non Raggiungibile") AndAlso bannerHtmlLight.Contains("Riprova connessione") AndAlso bannerHtmlLight.Contains("Impostazioni account"),
+              "BuildOfflineBannerHtml renders Italian localization in Light theme")
     End Function
 End Module

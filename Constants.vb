@@ -5,13 +5,13 @@ Imports System.IO
 ''' </summary>
 Public Module Constants
     ''' <summary>Current application version.</summary>
-    Public Const AppVersion As String = "1.6.0"
+    Public Const AppVersion As String = "1.6.1-beta"
 
     ''' <summary>Main application author.</summary>
     Public Const AppAuthor As String = "Massimo Balestrieri (hidaba)"
 
     ''' <summary>Release date for current version.</summary>
-    Public Const AppReleaseDate As String = "2026-12-02"
+    Public Const AppReleaseDate As String = "2026-12-03"
 
     ''' <summary>Application software license.</summary>
     Public Const AppLicense As String = "Apache-2.0 License"

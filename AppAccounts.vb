@@ -147,6 +147,7 @@ Public Class AppAccounts
             Dim cleanVal = If(String.IsNullOrWhiteSpace(value), defaultUrl, value.Trim())
             If _serverUrl <> cleanVal Then
                 _serverUrl = cleanVal
+                ResetTailscaleErrorSuppression()
                 RaiseEvent PropertyChanged(Me, New PropertyChangedEventArgs(NameOf(ServerUrl)))
                 RaiseEvent PropertyChanged(Me, New PropertyChangedEventArgs(NameOf(WebUrl)))
                 If Not TailscaleIntegration Then
@@ -184,6 +185,7 @@ Public Class AppAccounts
         Set(value As Boolean)
             If _tailscaleIntegration <> value Then
                 _tailscaleIntegration = value
+                ResetTailscaleErrorSuppression()
                 RaiseEvent PropertyChanged(Me, New PropertyChangedEventArgs(NameOf(TailscaleIntegration)))
                 RaiseEvent PropertyChanged(Me, New PropertyChangedEventArgs(NameOf(WebUrl)))
                 If Not _tailscaleIntegration Then
@@ -203,6 +205,7 @@ Public Class AppAccounts
         Set(value As Boolean)
             If _allowInsecureTls <> value Then
                 _allowInsecureTls = value
+                ResetTailscaleErrorSuppression()
                 RaiseEvent PropertyChanged(Me, New PropertyChangedEventArgs(NameOf(AllowInsecureTls)))
             End If
         End Set
@@ -1369,16 +1372,27 @@ Public Class AppAccounts
                     AppLogger.LogApp($"[NavigationCompleted] Account {Id} ({Name}) - IsSuccess={e.IsSuccess}, WebErrorStatus={e.WebErrorStatus}, Uri={WebView?.Source}")
 
                     If PlatformDefinition.IsAiGateway Then
+                        If _tailscaleSuppression.OfflineBannerActive AndAlso TailscaleOfflinePolicy.IsOfflineBannerUri(WebView.Source?.ToString()) Then
+                            Return
+                        End If
+
                         If Not e.IsSuccess Then
+                            If TailscaleOfflinePolicy.ShouldIgnoreWebErrorStatus(e.WebErrorStatus.ToString()) Then
+                                Return
+                            End If
                             Await HandleHermesOpenClawNavigationFailureAsync(e.WebErrorStatus.ToString(), settings)
                             Return
                         Else
-                            ' Controllo pagina bianca o errore proxy 502/504 (TODO #75)
+                            ' Check for blank page, injected offline banner, or 502/504 proxy errors
                             Try
-                                Dim checkJs = "(function() { try { var b = document.body; if (!b) return { isBlank: true, reason: 'no_body' }; var t = (b.innerText || '').trim(); var c = b.childElementCount; var title = (document.title || '').trim(); if (c === 0 && t.length === 0) return { isBlank: true, reason: 'empty_body' }; if (title.indexOf('502 Bad Gateway') >= 0 || title.indexOf('504 Gateway Timeout') >= 0 || t.indexOf('502 Bad Gateway') === 0 || t.indexOf('504 Gateway Timeout') === 0) return { isBlank: true, reason: 'proxy_gateway_error' }; return { isBlank: false }; } catch(e) { return { isBlank: false }; } })()"
+                                Dim checkJs = "(function() { try { var b = document.body; if (!b) return { isBlank: true, reason: 'no_body' }; if (b.hasAttribute('data-hidachat-offline-banner')) return { isBanner: true }; var t = (b.innerText || '').trim(); var c = b.childElementCount; var title = (document.title || '').trim(); if (c === 0 && t.length === 0) return { isBlank: true, reason: 'empty_body' }; if (title.indexOf('502 Bad Gateway') >= 0 || title.indexOf('504 Gateway Timeout') >= 0 || t.indexOf('502 Bad Gateway') === 0 || t.indexOf('504 Gateway Timeout') === 0) return { isBlank: true, reason: 'proxy_gateway_error' }; return { isBlank: false }; } catch(e) { return { isBlank: false }; } })()"
                                 Dim jsonResult = Await WebView.CoreWebView2.ExecuteScriptAsync(checkJs)
                                 If Not String.IsNullOrWhiteSpace(jsonResult) AndAlso jsonResult <> "null" Then
                                     Using doc = JsonDocument.Parse(jsonResult)
+                                        Dim isBannerNode As JsonElement = Nothing
+                                        If doc.RootElement.TryGetProperty("isBanner", isBannerNode) AndAlso isBannerNode.ValueKind = JsonValueKind.True Then
+                                            Return
+                                        End If
                                         Dim isBlankNode As JsonElement = Nothing
                                         If doc.RootElement.TryGetProperty("isBlank", isBlankNode) AndAlso isBlankNode.GetBoolean() Then
                                             Dim reasonNode As JsonElement = Nothing
@@ -1389,6 +1403,7 @@ Public Class AppAccounts
                                         End If
                                     End Using
                                 End If
+                                _tailscaleSuppression.MarkConnected()
                             Catch exCheck As Exception
                                 Debug.WriteLine($"Error checking blank page on Hermes/OpenClaw: {exCheck.Message}")
                             End Try
@@ -1715,6 +1730,7 @@ Public Class AppAccounts
     Public Sub SetPlatform(newPlatform As ChatPlatform)
         If _platformType <> newPlatform Then
             _platformType = newPlatform
+            ResetTailscaleErrorSuppression()
 
             ' Adjust proxy port if platform requires local proxy or clear it if not (TASK-0124)
             If PlatformDefinition.RequiresLocalProxy Then
@@ -1776,11 +1792,7 @@ Public Class AppAccounts
     Private Async Function HandleWebMessageAsync(messageJson As String, sourceUri As String, settings As SettingsController, onNotificationChanged As Action(Of String, Boolean)) As Task
         Debug.WriteLine($"[WebMessageReceived] accountId={Id}, source={sourceUri}, RAW JSON: {messageJson}")
 
-        ' Validazione rigorosa dell'origine di provenienza del messaggio IPC (#62)
-        If Not IsAuthorizedOrigin(sourceUri) Then
-            Debug.WriteLine($"[WebMessageReceived] Unauthorized source origin '{sourceUri}' for account {Id}, message dropped.")
-            Return
-        End If
+        Dim isOriginAuthorized = IsAuthorizedOrigin(sourceUri)
 
         Try
             Using doc As JsonDocument = JsonDocument.Parse(messageJson)
@@ -1789,6 +1801,13 @@ Public Class AppAccounts
                 Dim channelNode As JsonElement = Nothing
                 If root.TryGetProperty("channel", channelNode) AndAlso channelNode.ValueKind = JsonValueKind.String Then
                     channel = channelNode.GetString()
+                End If
+
+                ' Strictly validate source origin; allow about:blank only for the injected OfflineBannerChannel while active
+                If Not isOriginAuthorized AndAlso
+                   Not TailscaleOfflinePolicy.IsAuthorizedOfflineBannerMessage(PlatformDefinition.IsAiGateway, _tailscaleSuppression.OfflineBannerActive, sourceUri, channel) Then
+                    Debug.WriteLine($"[WebMessageReceived] Unauthorized source origin '{sourceUri}' for account {Id}, message dropped.")
+                    Return
                 End If
 
                 Dim token = ""
@@ -1802,7 +1821,13 @@ Public Class AppAccounts
                     Return
                 End If
 
-                If channel = "NotificationChannel" Then
+                If channel = TailscaleOfflinePolicy.OfflineBannerChannelName Then
+                    If isOriginAuthorized OrElse TailscaleOfflinePolicy.IsAuthorizedOfflineBannerMessage(PlatformDefinition.IsAiGateway, _tailscaleSuppression.OfflineBannerActive, sourceUri, channel) Then
+                        Await HandleOfflineBannerMessageAsync(root)
+                    End If
+                ElseIf Not isOriginAuthorized Then
+                    Return
+                ElseIf channel = "NotificationChannel" Then
                     Await HandleNotificationMessageAsync(root, settings, onNotificationChanged)
                 ElseIf channel = "TranslationChannel" Then
                     Await HandleTranslationMessageAsync(root, settings)
@@ -1813,6 +1838,33 @@ Public Class AppAccounts
         Catch ex As Exception
             Debug.WriteLine($"Error handling web message: {ex.Message}")
         End Try
+    End Function
+
+    ''' <summary>
+    ''' Handles interactive button actions (Retry Connection / Account Settings) from the in-page Agent Offline banner.
+    ''' </summary>
+    Private Async Function HandleOfflineBannerMessageAsync(root As JsonElement) As Task
+        Dim action = ""
+        Dim actionNode As JsonElement = Nothing
+        If root.TryGetProperty("action", actionNode) AndAlso actionNode.ValueKind = JsonValueKind.String Then
+            action = actionNode.GetString()
+        End If
+
+        If String.Equals(action, "retry", StringComparison.OrdinalIgnoreCase) Then
+            AppLogger.LogApp($"[HERMES_OPENCLAW_BANNER_RETRY] account={Id}, name={Name}")
+            ResetTailscaleErrorSuppression()
+            If Application.Current IsNot Nothing Then
+                Await Await Application.Current.Dispatcher.InvokeAsync(Async Function()
+                    Await ReloadAsync(forceUpdateProxy:=True)
+                End Function)
+            End If
+        ElseIf String.Equals(action, "settings", StringComparison.OrdinalIgnoreCase) Then
+            AppLogger.LogApp($"[HERMES_OPENCLAW_BANNER_SETTINGS] account={Id}, name={Name}")
+            Dim dispatcherOp = Application.Current?.Dispatcher?.BeginInvoke(Sub()
+                Dim ownerWin = Application.Current.Windows.OfType(Of MainWindow)().FirstOrDefault()
+                ownerWin?.OpenSettingsWindow("Accounts")
+            End Sub)
+        End If
     End Function
 
     ''' <summary>
@@ -2499,41 +2551,98 @@ Public Class AppAccounts
     End Function
 
     Private _isHandlingTailscaleFailure As Boolean = False
-    Private _lastTailscaleErrorPromptUtc As DateTime = DateTime.MinValue
+    Private ReadOnly _tailscaleSuppression As New TailscalePromptSuppressionState()
 
     ''' <summary>
-    ''' Rileva fallimenti di rete, pagina bianca o errori gateway per profili Hermes e OpenClaw
-    ''' ed interroga lo stato di connettività Tailscale mostrando un dialogo informativo e localizzato (TODO #75).
+    ''' Returns True when automatic Tailscale modal error prompts are currently suppressed for this account.
+    ''' </summary>
+    <JsonIgnore>
+    Public ReadOnly Property IsTailscaleErrorSuppressed As Boolean
+        Get
+            Return _tailscaleSuppression.IsSuppressed
+        End Get
+    End Property
+
+    ''' <summary>
+    ''' Clears Tailscale error prompt suppression and offline banner flags after an explicit user action.
+    ''' </summary>
+    Public Sub ResetTailscaleErrorSuppression()
+        _tailscaleSuppression.ResetSuppression()
+    End Sub
+
+    ''' <summary>
+    ''' Renders the localized, theme-aware Agent Offline banner inside the account WebView2 tab.
+    ''' </summary>
+    Public Async Function ShowAgentOfflineBannerAsync(statusKey As String, hostDetails As String, settings As SettingsController) As Task
+        If _isDisposed OrElse _stopRequested OrElse WebView Is Nothing Then Return
+        _tailscaleSuppression.OfflineBannerActive = True
+
+        Dim effectiveSettings = If(settings, _settings)
+        Dim loc = effectiveSettings?.Localizations
+        Dim isDark = If(effectiveSettings IsNot Nothing, effectiveSettings.IsDarkThemeEffective, HidaChat.UI.Theme.ThemeManager.Instance.IsDarkEffective)
+        Dim accentHex = HidaChat.UI.Theme.ThemeManager.Instance.CurrentAccentHex
+        Dim html = TailscaleOfflinePolicy.BuildOfflineBannerHtml(loc, Name, PlatformDefinition, ServerUrl, statusKey, hostDetails, BridgeToken, isDark, accentHex)
+
+        If Application.Current IsNot Nothing Then
+            Await Application.Current.Dispatcher.InvokeAsync(Sub()
+                Try
+                    If Not _isDisposed AndAlso WebView?.CoreWebView2 IsNot Nothing Then
+                        WebView.CoreWebView2.NavigateToString(html)
+                    End If
+                Catch exNav As Exception
+                    AppLogger.LogApp($"ShowAgentOfflineBannerAsync navigation error for account {Id}: {exNav.Message}")
+                End Try
+            End Sub)
+        End If
+    End Function
+
+    ''' <summary>
+    ''' Detects network failures, blank pages, or gateway errors on Hermes/OpenClaw profiles,
+    ''' inspects Tailscale connectivity, suppresses repeated prompts after user cancellation,
+    ''' and displays an interactive in-page Agent Offline banner (TASK-0116).
     ''' </summary>
     Public Async Function HandleHermesOpenClawNavigationFailureAsync(failureReason As String, settings As SettingsController) As Task
         If _isDisposed OrElse _stopRequested OrElse _isHandlingTailscaleFailure Then Return
-        If DateTime.UtcNow - _lastTailscaleErrorPromptUtc < TimeSpan.FromSeconds(10) Then Return
-        _lastTailscaleErrorPromptUtc = DateTime.UtcNow
         _isHandlingTailscaleFailure = True
 
         Try
-            AppLogger.LogApp($"[HERMES_OPENCLAW_NAV_FAIL] account={Id}, name={Name}, platform={Platform}, reason={failureReason}, url={ServerUrl}, tsnet={TailscaleIntegration}")
-            Dim loc = settings?.Localizations
+            AppLogger.LogApp($"[HERMES_OPENCLAW_NAV_FAIL] account={Id}, name={Name}, platform={Platform}, reason={failureReason}, url={ServerUrl}, tsnet={TailscaleIntegration}, suppressed={_tailscaleSuppression.IsSuppressed}")
+            Dim loc = If(settings?.Localizations, _settings?.Localizations)
 
-            ' Verifica dettagliata dello stato di Tailscale e della destinazione
+            ' Inspect Tailscale connectivity and target endpoint reachability
             Dim diagStatus = Await TsnetManager.Instance.CheckTailscaleConnectivityAsync(ServerUrl, TailscaleIntegration, LocalProxyPort)
 
             If Not diagStatus.IsConnected Then
-                Await Application.Current.Dispatcher.InvokeAsync(Async Function()
-                    Dim ownerWin = Application.Current.Windows.OfType(Of MainWindow)().FirstOrDefault()
-                    Dim dialog As New TailscaleConnectionErrorDialog(loc, Name, Platform, diagStatus.StatusKey, diagStatus.Details, diagStatus.LoginUrl)
-                    If ownerWin IsNot Nothing AndAlso ownerWin.IsVisible Then
-                        dialog.Owner = ownerWin
-                    End If
+                If _tailscaleSuppression.ShouldShowPrompt(DateTime.UtcNow) Then
+                    _tailscaleSuppression.RecordPromptShown(DateTime.UtcNow)
+                    Dim dialogAction As TailscaleDialogAction = TailscaleDialogAction.Cancelled
 
-                    dialog.ShowDialog()
-                    If dialog.RetryRequested Then
-                        AppLogger.LogApp($"[HERMES_OPENCLAW_RETRY] account={Id}; user requested retry.")
-                        Await ReloadAsync(forceUpdateProxy:=True)
-                    ElseIf dialog.OpenSettingsRequested AndAlso ownerWin IsNot Nothing Then
-                        ownerWin.OpenSettingsWindow()
+                    Await Await Application.Current.Dispatcher.InvokeAsync(Async Function()
+                        Dim ownerWin = Application.Current.Windows.OfType(Of MainWindow)().FirstOrDefault()
+                        Dim dialog As New TailscaleConnectionErrorDialog(loc, Name, Platform, diagStatus.StatusKey, diagStatus.Details, diagStatus.LoginUrl)
+                        If ownerWin IsNot Nothing AndAlso ownerWin.IsVisible Then
+                            dialog.Owner = ownerWin
+                        End If
+
+                        dialog.ShowDialog()
+                        dialogAction = _tailscaleSuppression.HandleDialogResult(dialog.RetryRequested, dialog.OpenSettingsRequested)
+
+                        If dialogAction = TailscaleDialogAction.Retry Then
+                            AppLogger.LogApp($"[HERMES_OPENCLAW_RETRY] account={Id}; user requested retry.")
+                            Await ReloadAsync(forceUpdateProxy:=True)
+                        ElseIf dialogAction = TailscaleDialogAction.OpenSettings AndAlso ownerWin IsNot Nothing Then
+                            ownerWin.OpenSettingsWindow("Accounts")
+                        End If
+                    End Function)
+
+                    If dialogAction = TailscaleDialogAction.Cancelled Then
+                        AppLogger.LogApp($"[HERMES_OPENCLAW_PROMPT_SUPPRESSED] account={Id}; user cancelled error dialog, displaying offline banner.")
+                        Await ShowAgentOfflineBannerAsync(diagStatus.StatusKey, diagStatus.Details, settings)
                     End If
-                End Function)
+                ElseIf _tailscaleSuppression.IsSuppressed Then
+                    AppLogger.LogApp($"[HERMES_OPENCLAW_PROMPT_SKIPPED] account={Id}; error prompt suppressed, displaying offline banner.")
+                    Await ShowAgentOfflineBannerAsync(diagStatus.StatusKey, diagStatus.Details, settings)
+                End If
             End If
         Catch ex As Exception
             AppLogger.LogApp($"HandleHermesOpenClawNavigationFailureAsync error: {ex.Message}")

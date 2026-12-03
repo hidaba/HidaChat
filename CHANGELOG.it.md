@@ -5,6 +5,15 @@
 
 ---
 
+## [1.6.1-beta] - 2026-12-03
+
+### Pre-release / Beta — Soppressione Popup Ripetitivo Tailscale e Banner Agente Offline per Hermes/OpenClaw
+- **Soppressione Errore Tailscale e Banner In-Page Agente Offline (`TailscaleOfflinePolicy.vb`, `AppAccounts.vb`, `TailscaleConnectionErrorDialog.xaml.vb`, `MainWindow.xaml.vb`, `SettingsWindow.xaml.vb`, `Localization.vb`, `Tests/SessionTests.vb` — TASK-0116)**:
+  - **Aggiunto** `TailscaleOfflinePolicy.vb` (`TailscalePromptSuppressionState` e `TailscaleOfflinePolicy`) per gestire la soppressione per account del popup modale dopo l'annullamento (`WasCancelled`), filtrare stati transitori `OperationCanceled`, delimitare l'autorizzazione IPC di `OfflineBannerChannel` e generare il banner HTML offline coerente con i temi Chiaro/Scuro di `DesignTokens` ed encoding HTML anti-XSS.
+  - **Corretto** il loop ripetitivo di comparsa di `TailscaleConnectionErrorDialog` sugli account Hermes e OpenClaw quando l'utente chiude/annulla il dialogo, azzerando la soppressione esclusivamente su ricarica esplicita (`BtnReloadActiveTab_Click`, `F5` / `Ctrl+R`), pulsante Riprova del banner, modifica di URL/Tailscale/TLS/piattaforma o caricamento riuscito della pagina remota.
+  - **Aggiunto** il banner in-page **"Agente Offline / Non Raggiungibile"** (`ShowAgentOfflineBannerAsync`) adattato al tema attivo nella scheda WebView2 di Hermes/OpenClaw con pulsanti funzionanti **Riprova connessione** e **Impostazioni account** (con apertura diretta di `SettingsWindow` sulla sezione `Accounts`) e traduzioni complete in tutte e 5 le lingue (`en`, `it`, `fr`, `es`, `de`).
+  - **Aggiunto** test di regressione in `Tests/SessionTests.vb` (1331 asserzioni superate) e verificati 0 avvisi/0 errori di compilazione e conformità 12/12 su `Test-UiLayouts.ps1`.
+
 ## [1.6.0] - 2026-12-02
 
 ### Release Stabile — Modernizzazione Fluent Design System, Popup Chat Potenziati, Updater Resiliente e Sicurezza Multi-PC

@@ -3,6 +3,16 @@
 [![Italiano](https://img.shields.io/badge/Lingua-Italiano-green.svg)](DONE.it.md)
 [![English](https://img.shields.io/badge/Language-English-blue.svg)](DONE.md)
 
+## 2026-12-03
+
+- [x] **TASK-0116** [Alta] Soppressione del popup ripetitivo di errore Tailscale all'annullamento e banner agente offline per Hermes/OpenClaw
+  - Risultato:
+    - Aggiunto `TailscaleOfflinePolicy.vb` (`TailscalePromptSuppressionState` e modulo `TailscaleOfflinePolicy`) per gestire la soppressione per account del popup modale Tailscale, il filtro degli annullamenti transitori `OperationCanceled`, la validazione origine/token di `OfflineBannerChannel` e la generazione del banner HTML Fluent basato sui token Chiaro/Scuro `DesignTokens` con encoding HTML anti-XSS.
+    - Aggiornato `AppAccounts.vb` per sopprimere la ricomparsa automatica di `TailscaleConnectionErrorDialog` dopo l'annullamento (`HandleDialogResult`), mostrare il banner localizzato in-page "Agente Offline / Non Raggiungibile" (`ShowAgentOfflineBannerAsync`) con i pulsanti interattivi `Riprova connessione` e `Impostazioni account` (oltre alle scorciatoie `F5`/`Ctrl+R`), azzerare la soppressione su ricarica manuale, modifica di `ServerUrl`/`TailscaleIntegration`/`AllowInsecureTls`/`Platform` o caricamento riuscito (`MarkConnected`) e gestire in sicurezza `OfflineBannerChannel` con verifica `BridgeToken`.
+    - Aggiornato `TailscaleConnectionErrorDialog.xaml.vb` (proprietà `WasCancelled` e mapping localizzato `tailscale_error_tls_failure`), `MainWindow.xaml.vb` (reset della soppressione in `BtnReloadActiveTab_Click` e supporto a `OpenSettingsWindow("Accounts")`) e `SettingsWindow.xaml.vb` (parametro opzionale `initialTab` nel costruttore e reset soppressione in `TxtServerUrl_LostFocus`).
+    - Aggiunte 7 chiavi multilingua `agent_offline_banner_*` in tutti e 5 i dizionari (`en`, `it`, `fr`, `es`, `de`) di `Localization.vb` e aggiunti i test automatici in `Tests/SessionTests.vb` (collegati in `Tests/HidaChat.SessionTests.vbproj`).
+  - Verifica: Superati `dotnet build HidaChat.vbproj` (0 avvisi, 0 errori), `Tests/HidaChat.SessionTests.vbproj` (1331 asserzioni di regressione superate tra cui transizioni di stato della soppressione, autorizzazione origine/canale, localizzazione banner in 5 lingue e rendering HTML anti-XSS), `Test-UiLayouts.ps1` (12/12 finestre), `Test-UiDependencies.ps1` e `Find-HardcodedUiIssues.ps1`.
+
 ## 2026-11-29
 
 - [x] **TASK-0139** [Alta] Correzione mittente mancante e testo generico "Nuovo messaggio ricevuto" nei popup WhatsApp e Telegram

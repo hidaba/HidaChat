@@ -13,6 +13,15 @@ Public Class TailscaleConnectionErrorDialog
     Public Property OpenSettingsRequested As Boolean = False
     Public Property LoginUrl As String = ""
 
+    ''' <summary>
+    ''' Returns True when the dialog was dismissed via Cancel/Close/Esc without Retry or Open Settings.
+    ''' </summary>
+    Public ReadOnly Property WasCancelled As Boolean
+        Get
+            Return Not RetryRequested AndAlso Not OpenSettingsRequested
+        End Get
+    End Property
+
     Private ReadOnly _loc As AppLocalizations
 
     ''' <summary>
@@ -71,6 +80,8 @@ Public Class TailscaleConnectionErrorDialog
                     TxtMessage.Text = _loc.Get("tailscale_error_node_unreachable", msgArgs)
                 Case "tailscale_client_disconnected"
                     TxtMessage.Text = _loc.Get("tailscale_error_client_disconnected", msgArgs)
+                Case "tailscale_error_tls_failure"
+                    TxtMessage.Text = _loc.Get("tailscale_error_tls_failure", msgArgs)
                 Case Else
                     TxtMessage.Text = _loc.Get("tailscale_error_generic_failure", msgArgs)
             End Select

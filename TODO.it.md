@@ -203,22 +203,6 @@
   - **Test di accettazione**: Creare un account Messenger, accedere a `messenger.com`, verificare la ricezione di messaggi, l'incremento del badge non letti e la corretta visualizzazione di notifiche e avatar/logo della piattaforma.
   - **Priorità**: P3 (Gravità bassa) | **Impatto**: Medio-Alto | **Sforzo**: Medio
 
-- [ ] **TASK-0116** [Alta] Soppressione del popup ripetitivo di errore Tailscale all'annullamento e banner agente offline per Hermes/OpenClaw
-  - **File**: `AppAccounts.vb`, `TailscaleConnectionErrorDialog.xaml`, `TailscaleConnectionErrorDialog.xaml.vb`, `MainWindow.xaml.vb`, `Localization.vb`
-  - **Problema / Esigenza**: Quando Tailscale (`tsnet`) è attivo e funzionante ma l'endpoint dell'assistente remoto (Hermes Agent o OpenClaw Gateway) non è raggiungibile o è offline (es. servizio demone arrestato, porta chiusa, timeout gateway 502/504), compare la finestra modale `TailscaleConnectionErrorDialog`. Se l'utente clicca su "Annulla" / "Chiudi" (`BtnClose`), il popup si chiude ma i controlli ciclici in background o gli eventi di navigazione successivi rieseguono la diagnosi riaprendo immediatamente il popup, generando un loop fastidioso e bloccante. Inoltre, la scheda dell'account rimane su una pagina bianca o su un errore generico del browser senza una chiara indicazione nello spazio di lavoro che l'agente è offline.
-  - **Specifiche & Soluzione da implementare**:
-    - **Soppressione dei controlli ripetitivi su Annulla (`AppAccounts.vb`, `TailscaleConnectionErrorDialog.xaml.vb`)**:
-      - Introdurre un flag di soppressione a livello di account (es. `_suppressTailscaleErrorPrompt As Boolean`).
-      - Quando l'utente annulla il dialogo (`dialog.RetryRequested` = False e `dialog.OpenSettingsRequested` = False), impostare il flag di soppressione per impedire la ricomparsa automatica del popup modale per quell'account fino a una nuova azione esplicita dell'utente.
-      - Resettare il flag di soppressione quando l'utente richiede una ricarica manuale (tasto Ricarica nella toolbar o scorciatoie F5/Ctrl+R) o quando modifica l'URL dell'account nelle Impostazioni.
-    - **Inserimento banner "Agente Offline" nella pagina (`AppAccounts.vb`, `Localization.vb`)**:
-      - Quando il controllo di connessione fallisce e l'utente annulla il popup, visualizzare nella WebView2 di Hermes o OpenClaw un banner/overlay integrato con il tema dell'applicazione:
-        - Intestazione: "Agente Offline / Non Raggiungibile" (localizzato in IT, EN, FR, ES, DE in `Localization.vb`).
-        - Dettaglio: segnala che Tailscale è connesso, ma il servizio dell'agente non risponde all'indirizzo configurato.
-        - Azioni interattive: pulsante "Riprova connessione" (resetta la soppressione e riavvia la diagnosi) e pulsante "Impostazioni account" (apre le impostazioni per verificare URL e token).
-  - **Test di accettazione**: Configurare un account Hermes o OpenClaw con Tailscale attivo verso un endpoint non raggiungibile. Alla comparsa di `TailscaleConnectionErrorDialog`, premere "Annulla": verificare che il dialogo si chiuda e non ricompaia più ciclicamente, e verificare che nella scheda dell'account compaia il banner "Agente Offline" con pulsanti funzionanti per riprovare la connessione o accedere alle impostazioni.
-  - **Priorità**: P1 (Gravità alta) | **Impatto**: Alto | **Sforzo**: Medio
-
 ## Modernizzazione UI (Fluent Design System)
 
 - [ ] **TASK-0136** [Bassa] Fase 7 Test UI Automatizzati: Aggiungere progetto opzionale di smoke test UI con `FlaUI.UIA3`

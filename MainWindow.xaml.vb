@@ -1071,19 +1071,31 @@ Public Class MainWindow
     End Function
 
     ''' <summary>
-    ''' Apre la finestra di dialogo modale per le Impostazioni dell'applicazione.
+    ''' Opens the modal application Settings dialog on the requested category tab.
     ''' </summary>
     Private Async Sub BtnSettings_Click(sender As Object, e As RoutedEventArgs)
+        Await OpenSettingsWindowAsync("General")
+    End Sub
+
+    ''' <summary>
+    ''' Opens the Settings window programmatically (optionally focusing a specific category tab).
+    ''' </summary>
+    Public Sub OpenSettingsWindow(Optional initialTab As String = "General")
+        Dim ignore = OpenSettingsWindowAsync(initialTab)
+    End Sub
+
+    Private Async Function OpenSettingsWindowAsync(initialTab As String) As Task
         Try
+            If _accountManager.IsDialogOpen Then Return
             _accountManager.IsDialogOpen = True
-            Dim settingsWin As New SettingsWindow(_settingsController, _accountManager)
+            Dim settingsWin As New SettingsWindow(_settingsController, _accountManager, initialTab)
             settingsWin.Owner = Me
             settingsWin.ShowDialog()
             _accountManager.IsDialogOpen = False
 
             Await ApplyWpfThemeAsync()
 
-            ' Ricarica e sincronizza le schede con reverse proxy con le nuove impostazioni di rete/Tailscale
+            ' Reload and synchronize reverse-proxy tabs with updated network/Tailscale settings
             For Each acc In _accountManager.Accounts.Where(Function(a) a.PlatformDefinition.RequiresLocalProxy)
                 Await acc.ReloadAsync(True)
             Next
@@ -1097,14 +1109,7 @@ Public Class MainWindow
                 MessageBoxImage.Error
             )
         End Try
-    End Sub
-
-    ''' <summary>
-    ''' Apre la finestra delle impostazioni programmaticamente (TODO #75).
-    ''' </summary>
-    Public Sub OpenSettingsWindow()
-        BtnSettings_Click(BtnSettings, New RoutedEventArgs())
-    End Sub
+    End Function
 
     ''' <summary>
     ''' Apre la finestra di dialogo Informazioni sull'applicazione (AboutWindow).
@@ -1265,12 +1270,13 @@ Public Class MainWindow
     End Sub
 
     ''' <summary>
-    ''' Ricarica la pagina corrente all'interno della WebView2 dell'account attivo con gestione di Auto-Recovery.
+    ''' Reloads the current page inside the active account's WebView2 with auto-recovery and resets any suppressed Tailscale prompts.
     ''' </summary>
     Private Async Sub BtnReloadActiveTab_Click(sender As Object, e As RoutedEventArgs)
         Dim activeAcc = _accountManager.CurrentAccount
         If activeAcc IsNot Nothing Then
             Try
+                activeAcc.ResetTailscaleErrorSuppression()
                 If activeAcc.PlatformDefinition.RequiresLocalProxy Then
                     Await activeAcc.ReloadAsync(True)
                 ElseIf activeAcc.WebView IsNot Nothing AndAlso activeAcc.WebView.CoreWebView2 IsNot Nothing AndAlso Not activeAcc.IsCrashed Then

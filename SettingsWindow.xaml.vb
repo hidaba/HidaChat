@@ -17,6 +17,7 @@ Public Class SettingsWindow
     Private _isInitializing As Boolean = True
     Private _isUpdatingSidebar As Boolean = False
     Private _activeNavTab As String = "General"
+    Private ReadOnly _initialNavTab As String = "General"
 
     ''' <summary>
     ''' Parameterless constructor preserved for Visual Studio XAML Designer compatibility.
@@ -25,10 +26,11 @@ Public Class SettingsWindow
         InitializeComponent()
     End Sub
 
-    Public Sub New(settingsController As SettingsController, accountManager As AccountManager)
+    Public Sub New(settingsController As SettingsController, accountManager As AccountManager, Optional initialTab As String = "General")
         InitializeComponent()
         _settingsController = settingsController
         _accountManager = accountManager
+        _initialNavTab = If(String.IsNullOrWhiteSpace(initialTab), "General", initialTab)
     End Sub
 
     ''' <summary>
@@ -179,7 +181,7 @@ Public Class SettingsWindow
             AddHandler TsnetManager.Instance.PropertyChanged, AddressOf OnTsnetPropertyChanged
 
             _isInitializing = False
-            SetActiveNavTab("General")
+            SetActiveNavTab(_initialNavTab)
 
         Catch ex As Exception
             DialogManager.ShowError(
@@ -578,6 +580,7 @@ Public Class SettingsWindow
             Dim newUrl = If(String.IsNullOrWhiteSpace(txt.Text), defaultUrl, txt.Text.Trim())
             If acc.ServerUrl <> newUrl Then
                 acc.ServerUrl = newUrl
+                acc.ResetTailscaleErrorSuppression()
                 If acc.TailscaleIntegration AndAlso acc.PlatformDefinition.RequiresLocalProxy Then
                     Await acc.EnsureLocalProxyAsync(forceUpdate:=True)
                 End If

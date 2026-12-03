@@ -3,6 +3,16 @@
 [![English](https://img.shields.io/badge/Language-English-blue.svg)](DONE.md)
 [![Italiano](https://img.shields.io/badge/Lingua-Italiano-green.svg)](DONE.it.md)
 
+## 2026-12-03
+
+- [x] **TASK-0116** [High] Suppress repetitive Tailscale error dialog on Cancel and display offline agent banner for Hermes/OpenClaw
+  - Result:
+    - Added `TailscaleOfflinePolicy.vb` (`TailscalePromptSuppressionState` and `TailscaleOfflinePolicy` module) to manage per-account Tailscale modal prompt suppression, transient `OperationCanceled` filtering, `OfflineBannerChannel` origin/token scoping, and Fluent-styled HTML banner generation using `DesignTokens` Light/Dark palettes and HTML-encoded outputs.
+    - Updated `AppAccounts.vb` to suppress repeated `TailscaleConnectionErrorDialog` popups after cancellation (`HandleDialogResult`), display the localized in-page "Agent Offline / Unreachable" banner (`ShowAgentOfflineBannerAsync`) with interactive `Retry Connection` and `Account Settings` buttons (plus `F5`/`Ctrl+R` shortcut forwarding), reset suppression on manual reload, `ServerUrl`/`TailscaleIntegration`/`AllowInsecureTls`/`Platform` changes, or successful page load (`MarkConnected`), and route `OfflineBannerChannel` actions securely via `BridgeToken` verification.
+    - Updated `TailscaleConnectionErrorDialog.xaml.vb` (`WasCancelled` property and `tailscale_error_tls_failure` localization mapping), `MainWindow.xaml.vb` (resetting suppression in `BtnReloadActiveTab_Click` and supporting `OpenSettingsWindow("Accounts")`), and `SettingsWindow.xaml.vb` (optional `initialTab` constructor parameter and suppression reset in `TxtServerUrl_LostFocus`).
+    - Added 7 multilingual `agent_offline_banner_*` keys across all 5 dictionaries (`en`, `it`, `fr`, `es`, `de`) in `Localization.vb` and added unit tests in `Tests/SessionTests.vb` (linked via `Tests/HidaChat.SessionTests.vbproj`).
+  - Verification: Passed `dotnet build HidaChat.vbproj` (0 warnings, 0 errors), `Tests/HidaChat.SessionTests.vbproj` (1331 passing regression assertions including suppression state transitions, origin/channel authorization, 5-language banner localization, and XSS-safe HTML rendering), `Test-UiLayouts.ps1` (12/12 windows), `Test-UiDependencies.ps1`, and `Find-HardcodedUiIssues.ps1`.
+
 ## 2026-11-29
 
 - [x] **TASK-0139** [High] Fix missing sender name and generic "New message received" fallback in WhatsApp and Telegram popups

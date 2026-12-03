@@ -5,6 +5,15 @@
 
 ---
 
+## [1.6.1-beta] - 2026-12-03
+
+### Pre-release / Beta — Suppress Repetitive Tailscale Error Dialog and Show Agent Offline Banner for Hermes/OpenClaw
+- **Tailscale Error Suppression & In-Page Agent Offline Banner (`TailscaleOfflinePolicy.vb`, `AppAccounts.vb`, `TailscaleConnectionErrorDialog.xaml.vb`, `MainWindow.xaml.vb`, `SettingsWindow.xaml.vb`, `Localization.vb`, `Tests/SessionTests.vb` — TASK-0116)**:
+  - **Added** `TailscaleOfflinePolicy.vb` (`TailscalePromptSuppressionState` and `TailscaleOfflinePolicy`) to track per-account modal error suppression after user cancellation (`WasCancelled`), filter transient `OperationCanceled` navigation statuses, scope `OfflineBannerChannel` IPC authorization, and build Fluent Light/Dark HTML offline banners with `DesignTokens` and XSS-safe HTML encoding.
+  - **Fixed** repetitive `TailscaleConnectionErrorDialog` popup loops on Hermes and OpenClaw accounts when the user clicks Close/Cancel, resetting suppression only upon explicit user reload (`BtnReloadActiveTab_Click`, `F5` / `Ctrl+R`), banner retry, URL/Tailscale/TLS/platform updates, or successful remote page load.
+  - **Added** a theme-aware in-page **"Agent Offline / Unreachable"** banner (`ShowAgentOfflineBannerAsync`) inside the Hermes/OpenClaw WebView2 tab with working **Retry Connection** and **Account Settings** buttons (opening `SettingsWindow` directly on the `Accounts` panel) and localized strings across all 5 languages (`en`, `it`, `fr`, `es`, `de`).
+  - **Added** regression tests in `Tests/SessionTests.vb` (1331 passing assertions) and verified 0 build warnings/errors and 12/12 `Test-UiLayouts.ps1` compliance.
+
 ## [1.6.0] - 2026-12-02
 
 ### Stable Release — Fluent Design System Modernization, Enhanced Chat Popups, Resilient Updater & Multi-PC Security

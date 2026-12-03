@@ -204,22 +204,6 @@
   - **Acceptance Test**: Create a Messenger account, log in to `messenger.com`, verify message reception, unread badge increments, and proper rendering of notifications and platform avatar/logo.
   - **Priority**: P3 (Low severity) | **Impact**: Medium-High | **Effort**: Medium
 
-- [ ] **TASK-0116** [High] Suppress repetitive Tailscale error dialog on Cancel and display offline agent banner for Hermes/OpenClaw
-  - **Files**: `AppAccounts.vb`, `TailscaleConnectionErrorDialog.xaml`, `TailscaleConnectionErrorDialog.xaml.vb`, `MainWindow.xaml.vb`, `Localization.vb`
-  - **Problem / Need**: When Tailscale (`tsnet`) is running and connected but the remote assistant endpoint (Hermes Agent or OpenClaw Gateway) is unreachable or offline (e.g. service stopped, closed port, HTTP gateway timeout 502/504), the `TailscaleConnectionErrorDialog` modal dialog is shown. Clicking "Cancel" / "Close" (`BtnClose`) dismisses the dialog, but subsequent navigation events or background health check loops immediately re-trigger error diagnosis, creating an annoying, persistent modal popup loop. Additionally, the account tab is left on a blank page or generic browser error without an in-page indicator informing the user that the agent service is offline.
-  - **Specifications & Solution to Implement**:
-    - **Suppress Repeated Prompts on Cancel (`AppAccounts.vb`, `TailscaleConnectionErrorDialog.xaml.vb`)**:
-      - Introduce a per-account suppression flag (e.g. `_suppressTailscaleErrorPrompt As Boolean`).
-      - When the user cancels the error dialog (`dialog.RetryRequested` = False and `dialog.OpenSettingsRequested` = False), set the suppression flag to prevent further automatic popup prompts for that account until an explicit user action occurs.
-      - Reset the suppression flag when the user manually requests a reload (Reload button in toolbar or F5/Ctrl+R) or updates the account URL in Settings.
-    - **Inject In-Page "Agent Offline" Banner (`AppAccounts.vb`, `Localization.vb`)**:
-      - When connection check fails and the user cancels the popup, display a styled in-page banner / overlay inside the Hermes or OpenClaw WebView2 tab:
-        - Header: "Agent Offline / Unreachable" (multilingual across EN, IT, FR, ES, DE in `Localization.vb`).
-        - Detail: Explains that Tailscale is connected, but the agent service is not responding at the configured server URL.
-        - Interactive Actions: "Retry Connection" button (resets suppression and re-triggers connectivity diagnosis) and "Account Settings" button (opens settings to adjust the URL/token).
-  - **Acceptance Test**: Set up a Hermes or OpenClaw account pointing to an unreachable endpoint over Tailscale. When `TailscaleConnectionErrorDialog` appears, click "Cancel": verify the dialog closes and does not re-appear on subsequent background checks, and verify that the WebView2 displays the "Agent Offline" banner with operational "Retry" and "Settings" buttons.
-  - **Priority**: P1 (High severity) | **Impact**: High | **Effort**: Medium
-
 ## UI Modernization (Fluent Design System)
 
 - [ ] **TASK-0136** [Low] Phase 7 Automated UI Testing: Add optional `FlaUI.UIA3` UI smoke test project
