@@ -28,6 +28,7 @@
     <Compile Include="../UpdateBackupPolicy.vb" Link="UpdateBackupPolicy.vb" />
     <Compile Include="../TlsCertificatePolicy.vb" Link="TlsCertificatePolicy.vb" />
     <Compile Include="../TailscaleOfflinePolicy.vb" Link="TailscaleOfflinePolicy.vb" />
+    <Compile Include="../ConnectionTestPolicy.vb" Link="ConnectionTestPolicy.vb" />
     <Compile Include="../TsnetManager.vb" Link="TsnetManager.vb" />
     <Compile Include="../AppLogger.vb" Link="AppLogger.vb" />
     <Compile Include="../Constants.vb" Link="Constants.vb" />

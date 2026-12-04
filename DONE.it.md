@@ -3,6 +3,16 @@
 [![Italiano](https://img.shields.io/badge/Lingua-Italiano-green.svg)](DONE.it.md)
 [![English](https://img.shields.io/badge/Language-English-blue.svg)](DONE.md)
 
+## 2026-12-04
+
+- [x] **TASK-0083** [Media] Distinzione tra raggiungibilità, autenticazione e disponibilità del servizio in "Verifica Connessione"
+  - Risultato:
+    - Aggiunto `ConnectionTestPolicy.vb` (`ConnectionTestState`, `ConnectionTestResult` e modulo `ConnectionTestPolicy`) per normalizzare gli URL server, selezionare endpoint di verifica adeguati alla piattaforma (`/api/health`, `/health`, `/` per OpenClaw; `/api/status`, `/api/health`, `/` per Hermes), inviare uniformemente `Authorization: Bearer <token>` su tutte le piattaforme AI gateway / proxy locale (sia OpenClaw sia Hermes) insieme a `X-HidaChat-Local-Token` e classificare risposte HTTP ed errori di trasporto in stati distinti (`Online`, `AuthFailed`, `ServiceUnavailable`, `Unreachable`, `Timeout`, `TlsError`).
+    - Aggiornato `SettingsWindow.xaml.vb` (`BtnTestConnection_Click`) per usare `ConnectionTestPolicy.ProbeConnectionAsync`, evitare il bypass di Tailscale quando `TailscaleIntegration` è attivo ma il proxy locale non è disponibile (`port <= 0`) e mostrare indicatori e tooltip diagnostici distinti (`palette.Success` per In linea, `palette.Warning` per Autenticazione fallita, `palette.ErrorColor` per Errore servizio / Timeout / Non raggiungibile / Errore TLS).
+    - Aggiunte 8 nuove chiavi di localizzazione per stato e tooltip (`connection_auth_failed`, `connection_service_error`, `connection_timeout`, `connection_tooltip_*`) in tutti e 5 i dizionari (`en`, `it`, `fr`, `es`, `de`) di `Localization.vb`.
+    - Collegato `ConnectionTestPolicy.vb` in `Tests/HidaChat.SessionTests.vbproj` e aggiunti i test di regressione in `Tests/SessionTests.vb` per HTTP `200`, `401`, `403`, redirect al login, `500`, `502` (upstream, errore proxy `tsnetd`, errore TLS proxy), timeout, `HttpRequestException`, iniezione Bearer per OpenClaw ed Hermes e copertura multilingua in 5 lingue.
+  - Verifica: Superati `dotnet build WhatsAppVB\HidaChat.vbproj --nologo` (0 avvisi, 0 errori), `Tests/HidaChat.SessionTests.vbproj` (1443 asserzioni di regressione superate), `Test-UiLayouts.ps1` (12/12 finestre) e `Find-HardcodedUiIssues.ps1`.
+
 ## 2026-12-03
 
 - [x] **TASK-0116** [Alta] Soppressione del popup ripetitivo di errore Tailscale all'annullamento e banner agente offline per Hermes/OpenClaw

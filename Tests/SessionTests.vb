@@ -39,6 +39,28 @@ Public Class MockTranslationFailoverHandler
     End Function
 End Class
 
+Public Class MockConnectionProbeHandler
+    Inherits HttpMessageHandler
+
+    Private ReadOnly _responder As Func(Of HttpRequestMessage, CancellationToken, Task(Of HttpResponseMessage))
+    Public ReadOnly Property RecordedRequests As New List(Of (Method As HttpMethod, Uri As String, AuthHeader As String, LocalTokenHeader As String))()
+
+    Public Sub New(responder As Func(Of HttpRequestMessage, CancellationToken, Task(Of HttpResponseMessage)))
+        _responder = responder
+    End Sub
+
+    Protected Overrides Async Function SendAsync(request As HttpRequestMessage, cancellationToken As CancellationToken) As Task(Of HttpResponseMessage)
+        Dim authVal = If(request.Headers.Authorization IsNot Nothing, request.Headers.Authorization.ToString(), String.Empty)
+        Dim localTokVal = String.Empty
+        Dim vals As IEnumerable(Of String) = Nothing
+        If request.Headers.TryGetValues("X-HidaChat-Local-Token", vals) Then
+            localTokVal = String.Join(",", vals)
+        End If
+        RecordedRequests.Add((request.Method, request.RequestUri.AbsoluteUri, authVal, localTokVal))
+        Return Await _responder(request, cancellationToken)
+    End Function
+End Class
+
 Module SessionTests
     Private _checks As Integer
 
@@ -2256,5 +2278,207 @@ Module SessionTests
             "tailscale_tsnet_stopped", "claw.tailnet.ts.net", "tok-456", isDark:=False)
         Check(bannerHtmlLight.Contains("Agente Offline / Non Raggiungibile") AndAlso bannerHtmlLight.Contains("Riprova connessione") AndAlso bannerHtmlLight.Contains("Impostazioni account"),
               "BuildOfflineBannerHtml renders Italian localization in Light theme")
+
+        ' TASK-0083: Connection Test Policy (status codes, Bearer token injection, endpoint selection, timeout, reachability)
+        Dim openClawProbes = ConnectionTestPolicy.GetProbeUrls(ChatPlatform.OpenClaw, "http://127.0.0.1:18789")
+        Check(openClawProbes.Count = 3 AndAlso
+              openClawProbes(0) = "http://127.0.0.1:18789/api/health" AndAlso
+              openClawProbes(1) = "http://127.0.0.1:18789/health" AndAlso
+              openClawProbes(2) = "http://127.0.0.1:18789/",
+              "OpenClaw GetProbeUrls selects /api/health, /health, and root fallback")
+
+        Dim hermesProbes = ConnectionTestPolicy.GetProbeUrls(ChatPlatform.Hermes, "https://hermes.tailnet.ts.net/app")
+        Check(hermesProbes.Count = 3 AndAlso
+              hermesProbes(0) = "https://hermes.tailnet.ts.net/app/api/status" AndAlso
+              hermesProbes(1) = "https://hermes.tailnet.ts.net/app/api/health" AndAlso
+              hermesProbes(2) = "https://hermes.tailnet.ts.net/app",
+              "Hermes GetProbeUrls preserves subpath and selects /api/status, /api/health, and base fallback")
+
+        Check(ConnectionTestPolicy.GetProbeUrls(ChatPlatform.OpenClaw, "   ").Count = 0, "GetProbeUrls rejects whitespace URL")
+        Check(ConnectionTestPolicy.GetProbeUrls(ChatPlatform.OpenClaw, "ftp://127.0.0.1:21").Count = 0, "GetProbeUrls rejects non-HTTP scheme")
+
+        Dim enConnLoc = AppLocalizations.CreateForLanguage("en")
+
+        ' 1. OpenClaw 200 OK with Bearer token and X-HidaChat-Local-Token
+        Dim oc200Handler As New MockConnectionProbeHandler(Function(req, ct)
+            Dim resp As New HttpResponseMessage(HttpStatusCode.OK) With {.RequestMessage = req}
+            Return Task.FromResult(resp)
+        End Function)
+        Using oc200Client As New HttpClient(oc200Handler) With {.Timeout = TimeSpan.FromSeconds(4)}
+            Dim res200 = Await ConnectionTestPolicy.ProbeConnectionAsync(oc200Client, ChatPlatform.OpenClaw, "http://127.0.0.1:18800", "oc-secret-tok", "local-tok-1", enConnLoc)
+            Check(res200.State = ConnectionTestState.Online AndAlso res200.IsOnline AndAlso res200.StatusCode = 200, "OpenClaw 200 returns Online")
+            Check(oc200Handler.RecordedRequests.Count = 1 AndAlso
+                  oc200Handler.RecordedRequests(0).Uri = "http://127.0.0.1:18800/api/health" AndAlso
+                  oc200Handler.RecordedRequests(0).AuthHeader = "Bearer oc-secret-tok" AndAlso
+                  oc200Handler.RecordedRequests(0).LocalTokenHeader = "local-tok-1",
+                  "OpenClaw probe attaches Bearer token and X-HidaChat-Local-Token to /api/health")
+        End Using
+
+        ' 2. Hermes 404 -> /api/health 200 fallback with Bearer token
+        Dim hermesFallbackHandler As New MockConnectionProbeHandler(Function(req, ct)
+            Dim code = If(req.RequestUri.AbsolutePath = "/api/status", HttpStatusCode.NotFound, HttpStatusCode.OK)
+            Return Task.FromResult(New HttpResponseMessage(code) With {.RequestMessage = req})
+        End Function)
+        Using hermesFallbackClient As New HttpClient(hermesFallbackHandler) With {.Timeout = TimeSpan.FromSeconds(4)}
+            Dim resFallback = Await ConnectionTestPolicy.ProbeConnectionAsync(hermesFallbackClient, ChatPlatform.Hermes, "http://127.0.0.1:9119", "hermes-key", "", enConnLoc)
+            Check(resFallback.State = ConnectionTestState.Online AndAlso resFallback.EndpointUrl = "http://127.0.0.1:9119/api/health",
+                  "Hermes falls back from 404 /api/status to /api/health 200")
+            Check(hermesFallbackHandler.RecordedRequests.Count = 2 AndAlso
+                  hermesFallbackHandler.RecordedRequests(0).AuthHeader = "Bearer hermes-key" AndAlso
+                  hermesFallbackHandler.RecordedRequests(1).AuthHeader = "Bearer hermes-key",
+                  "Hermes attaches Bearer token on primary and fallback probes")
+        End Using
+
+        ' 3. 401 Unauthorized -> AuthFailed (no fallback to root)
+        Dim handler401 As New MockConnectionProbeHandler(Function(req, ct)
+            Return Task.FromResult(New HttpResponseMessage(HttpStatusCode.Unauthorized) With {.RequestMessage = req})
+        End Function)
+        Dim res401 As ConnectionTestResult
+        Using client401 As New HttpClient(handler401)
+            res401 = Await ConnectionTestPolicy.ProbeConnectionAsync(client401, ChatPlatform.OpenClaw, "http://127.0.0.1:18789", "bad-tok", "", enConnLoc)
+            Check(res401.State = ConnectionTestState.AuthFailed AndAlso Not res401.IsOnline AndAlso res401.StatusCode = 401,
+                  "401 Unauthorized returns AuthFailed (not Online)")
+            Check(handler401.RecordedRequests.Count = 1, "401 Unauthorized stops immediately without falling back to root")
+        End Using
+
+        ' 4. 403 Forbidden -> AuthFailed (no fallback to root)
+        Dim handler403 As New MockConnectionProbeHandler(Function(req, ct)
+            Return Task.FromResult(New HttpResponseMessage(HttpStatusCode.Forbidden) With {.RequestMessage = req})
+        End Function)
+        Using client403 As New HttpClient(handler403)
+            Dim res403 = Await ConnectionTestPolicy.ProbeConnectionAsync(client403, ChatPlatform.Hermes, "http://127.0.0.1:9119", "bad-tok", "", enConnLoc)
+            Check(res403.State = ConnectionTestState.AuthFailed AndAlso Not res403.IsOnline AndAlso res403.StatusCode = 403,
+                  "403 Forbidden returns AuthFailed (not Online)")
+            Check(handler403.RecordedRequests.Count = 1, "403 Forbidden stops immediately without falling back to root")
+        End Using
+
+        ' 5. Redirect to /login returning 200 -> AuthFailed
+        Dim handlerLoginRedirect As New MockConnectionProbeHandler(Function(req, ct)
+            Dim finalReq As New HttpRequestMessage(HttpMethod.Get, "http://127.0.0.1:9119/login")
+            Return Task.FromResult(New HttpResponseMessage(HttpStatusCode.OK) With {.RequestMessage = finalReq})
+        End Function)
+        Using clientRedirect As New HttpClient(handlerLoginRedirect)
+            Dim resRedirect = Await ConnectionTestPolicy.ProbeConnectionAsync(clientRedirect, ChatPlatform.Hermes, "http://127.0.0.1:9119", "", "", enConnLoc)
+            Check(resRedirect.State = ConnectionTestState.AuthFailed AndAlso Not resRedirect.IsOnline,
+                  "200 OK redirected to /login is classified as AuthFailed")
+        End Using
+
+        ' 6. 500 Internal Server Error -> ServiceUnavailable (no fallback to root)
+        Dim handler500 As New MockConnectionProbeHandler(Function(req, ct)
+            Return Task.FromResult(New HttpResponseMessage(HttpStatusCode.InternalServerError) With {.RequestMessage = req})
+        End Function)
+        Dim res500 As ConnectionTestResult
+        Using client500 As New HttpClient(handler500)
+            res500 = Await ConnectionTestPolicy.ProbeConnectionAsync(client500, ChatPlatform.OpenClaw, "http://127.0.0.1:18789", "tok", "", enConnLoc)
+            Check(res500.State = ConnectionTestState.ServiceUnavailable AndAlso Not res500.IsOnline AndAlso res500.StatusCode = 500 AndAlso res500.StatusText.Contains("500"),
+                  "500 Internal Server Error returns ServiceUnavailable with HTTP 500 label")
+            Check(handler500.RecordedRequests.Count = 1, "500 error stops immediately without masking via root fallback")
+        End Using
+
+        ' 7. 502 Bad Gateway (upstream) vs 502 tsnet proxy error vs 502 TLS proxy error
+        Dim handler502Upstream As New MockConnectionProbeHandler(Function(req, ct)
+            Return Task.FromResult(New HttpResponseMessage(HttpStatusCode.BadGateway) With {.RequestMessage = req})
+        End Function)
+        Using client502 As New HttpClient(handler502Upstream)
+            Dim res502 = Await ConnectionTestPolicy.ProbeConnectionAsync(client502, ChatPlatform.Hermes, "http://127.0.0.1:9119", "tok", "", enConnLoc)
+            Check(res502.State = ConnectionTestState.ServiceUnavailable AndAlso res502.StatusCode = 502 AndAlso res502.StatusText.Contains("502"),
+                  "Upstream 502 Bad Gateway returns ServiceUnavailable with HTTP 502 label")
+        End Using
+
+        Dim handler502Proxy As New MockConnectionProbeHandler(Function(req, ct)
+            Dim r As New HttpResponseMessage(HttpStatusCode.BadGateway) With {.RequestMessage = req}
+            r.Headers.TryAddWithoutValidation("X-HidaChat-Proxy-Error", "true")
+            Return Task.FromResult(r)
+        End Function)
+        Using client502Proxy As New HttpClient(handler502Proxy)
+            Dim res502Proxy = Await ConnectionTestPolicy.ProbeConnectionAsync(client502Proxy, ChatPlatform.OpenClaw, "http://127.0.0.1:18800", "tok", "local", enConnLoc)
+            Check(res502Proxy.State = ConnectionTestState.Unreachable AndAlso Not res502Proxy.IsOnline,
+                  "502 with X-HidaChat-Proxy-Error returns Unreachable")
+        End Using
+
+        Dim handler502Tls As New MockConnectionProbeHandler(Function(req, ct)
+            Dim r As New HttpResponseMessage(HttpStatusCode.BadGateway) With {.RequestMessage = req}
+            r.Headers.TryAddWithoutValidation("X-HidaChat-Proxy-Error", "true")
+            r.Headers.TryAddWithoutValidation("X-HidaChat-Error-Type", "TLS_CERTIFICATE_ERROR")
+            r.Headers.TryAddWithoutValidation("X-HidaChat-TLS-Error", "x509: unknown authority")
+            Return Task.FromResult(r)
+        End Function)
+        Using client502Tls As New HttpClient(handler502Tls)
+            Dim res502Tls = Await ConnectionTestPolicy.ProbeConnectionAsync(client502Tls, ChatPlatform.Hermes, "http://127.0.0.1:18900", "tok", "local", enConnLoc)
+            Check(res502Tls.State = ConnectionTestState.TlsError AndAlso res502Tls.TooltipText.Contains("x509"),
+                  "502 with TLS_CERTIFICATE_ERROR returns TlsError with detail")
+        End Using
+
+        ' 8. Timeout -> Timeout
+        Dim handlerTimeout As New MockConnectionProbeHandler(Async Function(req, ct)
+            Await Task.Delay(TimeSpan.FromSeconds(5), ct)
+            Return New HttpResponseMessage(HttpStatusCode.OK)
+        End Function)
+        Dim resTimeout As ConnectionTestResult
+        Using clientTimeout As New HttpClient(handlerTimeout) With {.Timeout = TimeSpan.FromMilliseconds(120)}
+            resTimeout = Await ConnectionTestPolicy.ProbeConnectionAsync(clientTimeout, ChatPlatform.OpenClaw, "http://127.0.0.1:18789", "tok", "", enConnLoc)
+            Check(resTimeout.State = ConnectionTestState.Timeout AndAlso Not resTimeout.IsOnline,
+                  "Request timeout returns Timeout state")
+        End Using
+
+        ' 9. Unreachable (HttpRequestException) and TLS exception (AuthenticationException)
+        Dim handlerUnreachable As New MockConnectionProbeHandler(Function(req, ct)
+            Throw New HttpRequestException("Connection refused")
+        End Function)
+        Dim resUnreachable As ConnectionTestResult
+        Using clientUnreachable As New HttpClient(handlerUnreachable)
+            resUnreachable = Await ConnectionTestPolicy.ProbeConnectionAsync(clientUnreachable, ChatPlatform.Hermes, "http://127.0.0.1:9119", "tok", "", enConnLoc)
+            Check(resUnreachable.State = ConnectionTestState.Unreachable AndAlso Not resUnreachable.IsOnline AndAlso resUnreachable.TooltipText.Contains("Connection refused"),
+                  "HttpRequestException returns Unreachable with detail")
+        End Using
+
+        Dim handlerTlsEx As New MockConnectionProbeHandler(Function(req, ct)
+            Throw New HttpRequestException("SSL error", New AuthenticationException("The remote certificate is invalid"))
+        End Function)
+        Using clientTlsEx As New HttpClient(handlerTlsEx)
+            Dim resTlsEx = Await ConnectionTestPolicy.ProbeConnectionAsync(clientTlsEx, ChatPlatform.OpenClaw, "https://node.ts.net", "tok", "", enConnLoc)
+            Check(resTlsEx.State = ConnectionTestState.TlsError AndAlso Not resTlsEx.IsOnline,
+                  "AuthenticationException returns TlsError")
+        End Using
+
+        ' 10. Distinct indicators between Online, AuthFailed, ServiceUnavailable, Timeout, and Unreachable
+        Dim onlineLabel = enConnLoc.Get("connection_success")
+        Check(res401.StatusText <> onlineLabel AndAlso
+              resUnreachable.StatusText <> onlineLabel AndAlso
+              res401.StatusText <> resUnreachable.StatusText AndAlso
+              res500.StatusText <> onlineLabel AndAlso
+              res500.StatusText <> res401.StatusText AndAlso
+              resTimeout.StatusText <> onlineLabel AndAlso
+              resTimeout.StatusText <> res401.StatusText,
+              "Auth failure, service error, timeout, unreachable, and Online produce mutually distinct status indicators")
+
+        ' 11. Multilingual localization checks across all 5 languages (en, it, fr, es, de)
+        Dim connKeys = {
+            "connection_testing",
+            "connection_success",
+            "connection_failed",
+            "connection_tls_error",
+            "connection_auth_failed",
+            "connection_service_error",
+            "connection_timeout",
+            "connection_tooltip_online",
+            "connection_tooltip_auth_failed",
+            "connection_tooltip_service_error",
+            "connection_tooltip_timeout",
+            "connection_tooltip_unreachable"
+        }
+        For Each lang In supportedLangs
+            Dim locObj = AppLocalizations.CreateForLanguage(lang)
+            For Each cKey In connKeys
+                Dim val = locObj.Get(cKey)
+                Check(Not String.IsNullOrWhiteSpace(val) AndAlso val <> cKey, $"Connection test key '{cKey}' localized in '{lang}': '{val}'")
+            Next
+            Check(locObj.Get("connection_service_error").Contains("{code}"), $"connection_service_error preserves {{code}} in '{lang}'")
+            Check(locObj.Get("connection_tooltip_online").Contains("{code}") AndAlso locObj.Get("connection_tooltip_online").Contains("{endpoint}"), $"connection_tooltip_online preserves placeholders in '{lang}'")
+            Check(locObj.Get("connection_tooltip_auth_failed").Contains("{code}") AndAlso locObj.Get("connection_tooltip_auth_failed").Contains("{endpoint}"), $"connection_tooltip_auth_failed preserves placeholders in '{lang}'")
+            Check(locObj.Get("connection_tooltip_service_error").Contains("{code}") AndAlso locObj.Get("connection_tooltip_service_error").Contains("{endpoint}"), $"connection_tooltip_service_error preserves placeholders in '{lang}'")
+            Check(locObj.Get("connection_tooltip_timeout").Contains("{endpoint}") AndAlso locObj.Get("connection_tooltip_timeout").Contains("{seconds}"), $"connection_tooltip_timeout preserves placeholders in '{lang}'")
+            Check(locObj.Get("connection_tooltip_unreachable").Contains("{endpoint}") AndAlso locObj.Get("connection_tooltip_unreachable").Contains("{error}"), $"connection_tooltip_unreachable preserves placeholders in '{lang}'")
+        Next
     End Function
 End Module

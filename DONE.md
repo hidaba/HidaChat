@@ -3,6 +3,16 @@
 [![English](https://img.shields.io/badge/Language-English-blue.svg)](DONE.md)
 [![Italiano](https://img.shields.io/badge/Lingua-Italiano-green.svg)](DONE.it.md)
 
+## 2026-12-04
+
+- [x] **TASK-0083** [Medium] Distinguish reachability, authentication, and service availability in "Test Connection"
+  - Result:
+    - Added `ConnectionTestPolicy.vb` (`ConnectionTestState`, `ConnectionTestResult`, and `ConnectionTestPolicy` module) to normalize server URLs, select platform-appropriate probe endpoints (`/api/health`, `/health`, `/` for OpenClaw; `/api/status`, `/api/health`, `/` for Hermes), attach `Authorization: Bearer <token>` uniformly for all AI gateway / local proxy platforms (both OpenClaw and Hermes) alongside `X-HidaChat-Local-Token`, and classify HTTP responses and transport failures into distinct states (`Online`, `AuthFailed`, `ServiceUnavailable`, `Unreachable`, `Timeout`, `TlsError`).
+    - Updated `SettingsWindow.xaml.vb` (`BtnTestConnection_Click`) to use `ConnectionTestPolicy.ProbeConnectionAsync`, prevent bypassing Tailscale when `TailscaleIntegration` is enabled and local proxy setup fails (`port <= 0`), and render distinct status indicators and diagnostic tooltips (`palette.Success` for Online, `palette.Warning` for Authentication Failed, `palette.ErrorColor` for Service Error / Timeout / Unreachable / TLS Error).
+    - Added 8 new connection status and tooltip localization keys (`connection_auth_failed`, `connection_service_error`, `connection_timeout`, `connection_tooltip_*`) across all 5 dictionaries (`en`, `it`, `fr`, `es`, `de`) in `Localization.vb`.
+    - Linked `ConnectionTestPolicy.vb` in `Tests/HidaChat.SessionTests.vbproj` and added regression tests in `Tests/SessionTests.vb` covering HTTP `200`, `401`, `403`, login redirects, `500`, `502` (upstream, `tsnetd` proxy error, TLS proxy error), timeout, `HttpRequestException`, Bearer header injection for both OpenClaw and Hermes, and 5-language localization parity.
+  - Verification: Passed `dotnet build WhatsAppVB\HidaChat.vbproj --nologo` (0 warnings, 0 errors), `Tests/HidaChat.SessionTests.vbproj` (1443 passing regression assertions), `Test-UiLayouts.ps1` (12/12 windows), and `Find-HardcodedUiIssues.ps1`.
+
 ## 2026-12-03
 
 - [x] **TASK-0116** [High] Suppress repetitive Tailscale error dialog on Cancel and display offline agent banner for Hermes/OpenClaw

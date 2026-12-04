@@ -642,6 +642,9 @@ Public Class SettingsWindow
         End If
     End Sub
 
+    ''' <summary>
+    ''' Tests reachability, TLS validity, authentication, and service availability for the selected account (TASK-0083).
+    ''' </summary>
     Private Async Sub BtnTestConnection_Click(sender As Object, e As RoutedEventArgs)
         If _accountManager Is Nothing Then Return
         Dim btn = TryCast(sender, Button)
@@ -657,9 +660,8 @@ Public Class SettingsWindow
         acc.ConnectionStatusBrush = BrushCache.GetBrush(palette.Warning)
         btn.IsEnabled = False
 
-        Dim isOnline = False
-        Dim isTlsError = False
-        Dim tlsErrorDetail As String = ""
+        Dim result As ConnectionTestResult = Nothing
+        Const timeoutSeconds As Double = 4.0
 
         Try
             Dim targetUrl = acc.ServerUrl
@@ -667,69 +669,79 @@ Public Class SettingsWindow
 
             If acc.TailscaleIntegration Then
                 Dim port = Await acc.EnsureLocalProxyAsync(forceUpdate:=True)
-                If port > 0 Then
+                If port <= 0 Then
+                    Dim tsState = TsnetManager.Instance.NodeState
+                    Dim tsDetail = If(String.Equals(tsState, "NeedsLogin", StringComparison.OrdinalIgnoreCase),
+                                      "Tailscale node requires login.",
+                                      $"Tailscale local proxy unavailable (state: {If(String.IsNullOrWhiteSpace(tsState), "Stopped", tsState)}).")
+                    result = ConnectionTestPolicy.FormatResult(
+                        New ConnectionTestResult With {
+                            .State = ConnectionTestState.Unreachable,
+                            .EndpointUrl = acc.ServerUrl,
+                            .Detail = tsDetail
+                        }, loc, timeoutSeconds)
+                Else
                     targetUrl = acc.LocalProxyUrl
                     localToken = TsnetManager.Instance.LocalToken
                 End If
             End If
 
-            If Not targetUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) AndAlso Not targetUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase) Then
-                targetUrl = "http://" & targetUrl
-            End If
+            If result Is Nothing Then
+                Using handler As New System.Net.Http.SocketsHttpHandler()
+                    ' Standard TLS certificate validation with optional certificate pinning, custom CA, or explicit bypass (TASK-0082)
+                    Dim callbackFailureReason As String = Nothing
+                    handler.SslOptions.RemoteCertificateValidationCallback = Function(message, cert, chain, sslPolicyErrors)
+                        Return TlsCertificatePolicy.ValidateCertificate(
+                            cert, chain, sslPolicyErrors,
+                            acc.AllowInsecureTls,
+                            acc.PinnedCertificateHash,
+                            acc.CustomCaCertificatePath,
+                            callbackFailureReason
+                        )
+                    End Function
 
-            Using handler As New System.Net.Http.SocketsHttpHandler()
-                ' Standard TLS certificate validation with optional certificate pinning, custom CA, or explicit bypass (TASK-0082)
-                Dim callbackFailureReason As String = Nothing
-                handler.SslOptions.RemoteCertificateValidationCallback = Function(message, cert, chain, sslPolicyErrors)
-                    Return TlsCertificatePolicy.ValidateCertificate(
-                        cert, chain, sslPolicyErrors,
-                        acc.AllowInsecureTls,
-                        acc.PinnedCertificateHash,
-                        acc.CustomCaCertificatePath,
-                        callbackFailureReason
-                    )
-                End Function
-
-                Using client As New System.Net.Http.HttpClient(handler)
-                    client.Timeout = TimeSpan.FromSeconds(4.0)
-                    If Not String.IsNullOrEmpty(localToken) Then
-                        client.DefaultRequestHeaders.Add("X-HidaChat-Local-Token", localToken)
-                    End If
-                    If acc.PlatformDefinition.RequiresLocalProxy AndAlso Not String.IsNullOrWhiteSpace(acc.AuthToken) Then
-                        client.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", $"Bearer {acc.AuthToken}")
-                    End If
-                    Using response = Await client.GetAsync(targetUrl, System.Net.Http.HttpCompletionOption.ResponseHeadersRead)
-                        If TlsCertificatePolicy.IsTlsProxyResponse(response.Headers, response.StatusCode, tlsErrorDetail) Then
-                            isTlsError = True
-                            isOnline = False
-                        Else
-                            isOnline = True
-                        End If
+                    Using client As New System.Net.Http.HttpClient(handler)
+                        client.Timeout = TimeSpan.FromSeconds(timeoutSeconds)
+                        result = Await ConnectionTestPolicy.ProbeConnectionAsync(
+                            client,
+                            acc.PlatformType,
+                            targetUrl,
+                            acc.AuthToken,
+                            localToken,
+                            loc
+                        )
                     End Using
                 End Using
-            End Using
-        Catch ex As Exception
-            isOnline = False
-            If TlsCertificatePolicy.IsTlsFailure(ex, tlsErrorDetail) Then
-                isTlsError = True
             End If
+        Catch ex As Exception
+            result = ConnectionTestPolicy.FormatResult(
+                ConnectionTestPolicy.ClassifyException(acc.ServerUrl, ex),
+                loc,
+                timeoutSeconds
+            )
         Finally
             btn.IsEnabled = True
         End Try
 
-        If isOnline Then
-            acc.ConnectionStatusText = If(loc IsNot Nothing, loc.Get("connection_success"), "Online")
-            acc.ConnectionStatusTooltip = ""
-            acc.ConnectionStatusBrush = BrushCache.GetBrush(palette.Success)
-        ElseIf isTlsError Then
-            acc.ConnectionStatusText = If(loc IsNot Nothing, loc.Get("connection_tls_error"), "SSL/TLS certificate error")
-            acc.ConnectionStatusTooltip = If(Not String.IsNullOrWhiteSpace(tlsErrorDetail), tlsErrorDetail, "SSL/TLS certificate verification failed.")
-            acc.ConnectionStatusBrush = BrushCache.GetBrush(palette.ErrorColor)
-        Else
-            acc.ConnectionStatusText = If(loc IsNot Nothing, loc.Get("connection_failed"), "Unreachable")
-            acc.ConnectionStatusTooltip = ""
-            acc.ConnectionStatusBrush = BrushCache.GetBrush(palette.ErrorColor)
+        If result Is Nothing Then
+            result = ConnectionTestPolicy.FormatResult(
+                New ConnectionTestResult With {
+                    .State = ConnectionTestState.Unreachable,
+                    .EndpointUrl = acc.ServerUrl
+                }, loc, timeoutSeconds)
         End If
+
+        acc.ConnectionStatusText = result.StatusText
+        acc.ConnectionStatusTooltip = result.TooltipText
+        Select Case result.State
+            Case ConnectionTestState.Online
+                acc.ConnectionStatusBrush = BrushCache.GetBrush(palette.Success)
+            Case ConnectionTestState.AuthFailed
+                acc.ConnectionStatusBrush = BrushCache.GetBrush(palette.Warning)
+            Case Else
+                acc.ConnectionStatusBrush = BrushCache.GetBrush(palette.ErrorColor)
+        End Select
+
         UpdateTsnetUI()
     End Sub
 

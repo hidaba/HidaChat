@@ -5,6 +5,15 @@
 
 ---
 
+## [1.6.2-beta] - 2026-12-04
+
+### Pre-release / Beta — Accurate Connection Test Diagnostics for OpenClaw and Hermes
+- **Connection Test Status Classification & Platform Endpoints (`ConnectionTestPolicy.vb`, `SettingsWindow.xaml.vb`, `Localization.vb`, `Constants.vb`, `Tests/HidaChat.SessionTests.vbproj`, `Tests/SessionTests.vb` — TASK-0083)**:
+  - **Added** `ConnectionTestPolicy.vb` to probe platform-appropriate health/status endpoints (`/api/health` → `/health` → `/` for OpenClaw; `/api/status` → `/api/health` → `/` for Hermes) while preserving custom subpaths and uniformly attaching `Authorization: Bearer <token>` and `X-HidaChat-Local-Token` headers for both OpenClaw and Hermes.
+  - **Fixed** `SettingsWindow.xaml.vb` (`BtnTestConnection_Click`) reporting green `Online` on `401`, `403`, `500`, `502`, or login redirects; now distinguishes `Online` (`2xx`, green), `AuthFailed` (`401`/`403` or login redirect, amber), `ServiceUnavailable` (`500`/`502`/other HTTP errors, red with status code), `Timeout`, `Unreachable` (including `tsnetd` proxy unavailability when `TailscaleIntegration` is enabled), and `TlsError` with localized diagnostic tooltips.
+  - **Added** 8 localized connection status and tooltip keys across all 5 dictionaries (`en`, `it`, `fr`, `es`, `de`) in `Localization.vb`.
+  - **Added** automated regression tests in `Tests/SessionTests.vb` covering `200`, `401`, `403`, login redirects, `500`, `502`, timeout, unreachable, TLS failures, Bearer header injection for OpenClaw/Hermes, and 5-language localization (1443 passing assertions).
+
 ## [1.6.1-beta] - 2026-12-03
 
 ### Pre-release / Beta — Suppress Repetitive Tailscale Error Dialog and Show Agent Offline Banner for Hermes/OpenClaw

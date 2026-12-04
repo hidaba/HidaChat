@@ -7,13 +7,6 @@
 
 ## Security, Sessions & Core Reliability
 
-- [ ] **TASK-0083** [Medium] "Test connection" reports Online even when service is down
-  - **Files**: `SettingsWindow.xaml.vb`, approx lines 295–348, `BtnTestConnection_Click()` method
-  - **Problem / Need**: After `GetAsync()`, code sets `isOnline = True` without checking the HTTP status code. Responses like 401, 403, 500, and 502 can therefore produce a green status indicator. Furthermore, for OpenClaw, this test does not add the Bearer token: the header is only set in the Hermes branch.
-  - **Fix to Implement**: Distinguish at least reachability, authentication, and service availability. Use an appropriate platform endpoint and do not consider test successful simply because an HTTP response arrived.
-  - **Acceptance Test**: Test responses for 200, 401, 403, 500, 502, and timeout. Bad credentials and unreachable backends must show distinct indicators, both differing from "connection successful".
-  - **Priority**: P2 (subsequent phase) | **Impact**: Medium | **Effort**: Low-Medium
-
 - [ ] **TASK-0086** [Medium] Updater cleanup can delete an active update session
   - **Files**: `UpdateChecker.vb`, approx lines 516–545 and subsequent
   - **Problem / Need**: Cleanup is started with fire-and-forget `Task.Run()` and not awaited. It scans for all folders and archives matching update prefixes without distinguishing stale from active sessions. If cleanup runs late, it can interfere with freshly extracted files. Two portable copies in different directories sharing the same `%TEMP%` can also delete each other's temporary files.
