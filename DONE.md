@@ -3,6 +3,17 @@
 [![English](https://img.shields.io/badge/Language-English-blue.svg)](DONE.md)
 [![Italiano](https://img.shields.io/badge/Lingua-Italiano-green.svg)](DONE.it.md)
 
+## 2026-12-05
+
+- [x] **TASK-0086** [Medium] Updater cleanup can delete an active update session
+  - Result:
+    - Added `UpdateSessionPolicy.vb` (`InstallationUpdateLock`, `UpdateSessionLock`, and `UpdateSessionPolicy` module) providing per-installation locking (`data/.update.lock` + in-process guard) to block concurrent updates of the same installation while allowing separate portable copies to update independently, plus per-session temporary directory locking (`HidaChat_Update_<id>.lock` + in-process registry).
+    - Replaced the unawaited fire-and-forget `Task.Run()` cleanup in `UpdateChecker.vb` (`PerformUpdateFromGitHubAsync`) with awaited `UpdateSessionPolicy.CleanupObsoleteSessionsAsync`, which identifies genuinely obsolete sessions first, always excludes the current session, protects locked/recent/in-use sessions, and re-verifies lock and age state right before deletion (TOCTOU protection).
+    - Added in-process re-entry protection (`_isCheckingOrUpdating`) in `UpdateChecker.CheckForUpdatesAsync` and localized `update_already_in_progress` notifications across all 5 languages (`en`, `it`, `fr`, `es`, `de`) in `Localization.vb`.
+    - Updated `Application.xaml.vb` (`HandleApplyUpdateStartup` and `HandleCleanupUpdateStartup`) to re-acquire the session lock during `--apply-update` binary replacement and clean up unlocked session lock files and `data/.update.lock` upon completion or failure.
+    - Linked `UpdateSessionPolicy.vb` in `Tests/HidaChat.SessionTests.vbproj` and added unit, concurrency, TOCTOU, and delayed-cleanup acceptance tests in `Tests/SessionTests.vb`.
+  - Verification: Passed `dotnet build WhatsAppVB\HidaChat.vbproj --nologo` (0 warnings, 0 errors) and `Tests/HidaChat.SessionTests.vbproj` (1474 passing regression assertions including concurrent portable updates with artificially delayed cleanup).
+
 ## 2026-12-04
 
 - [x] **TASK-0083** [Medium] Distinguish reachability, authentication, and service availability in "Test Connection"

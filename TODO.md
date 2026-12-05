@@ -7,13 +7,6 @@
 
 ## Security, Sessions & Core Reliability
 
-- [ ] **TASK-0086** [Medium] Updater cleanup can delete an active update session
-  - **Files**: `UpdateChecker.vb`, approx lines 516–545 and subsequent
-  - **Problem / Need**: Cleanup is started with fire-and-forget `Task.Run()` and not awaited. It scans for all folders and archives matching update prefixes without distinguishing stale from active sessions. If cleanup runs late, it can interfere with freshly extracted files. Two portable copies in different directories sharing the same `%TEMP%` can also delete each other's temporary files.
-  - **Fix to Implement**: Identify genuinely obsolete sessions first, always exclude current session, and protect active sessions with locks. Prevent concurrent updates of the same installation.
-  - **Acceptance Test**: Artificially delay cleanup and launch two updates from separate portable copies. Neither session must delete files actively used by the other.
-  - **Priority**: P2 (subsequent phase) | **Impact**: Medium | **Effort**: Medium
-
 - [ ] **TASK-0096** [Low] CleanupUnusedProfilesAsync performs synchronous recursive deletion on UI thread with potential startup freeze
   - **File**: `AccountManager.vb` (`CleanupUnusedProfilesAsync` method)
   - **Problem / Need**: Method has async signature, but when called directly or executing synchronous `Directory.Delete(..., True)` on the main thread during startup, it can freeze the UI when dealing with large Chromium profiles (thousands of cache, LevelDB, and blob files) or temporarily locked files.

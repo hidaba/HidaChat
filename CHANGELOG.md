@@ -5,6 +5,16 @@
 
 ---
 
+## [1.6.3-beta] - 2026-12-05
+
+### Pre-release / Beta — Safe Updater Session Locking, Awaited Cleanup & Concurrency Protection
+- **Updater Session Locking & Obsolete Cleanup (`UpdateSessionPolicy.vb`, `UpdateChecker.vb`, `Application.xaml.vb`, `Localization.vb`, `Constants.vb`, `Tests/HidaChat.SessionTests.vbproj`, `Tests/SessionTests.vb` — TASK-0086)**:
+  - **Added** `UpdateSessionPolicy.vb` (`InstallationUpdateLock`, `UpdateSessionLock`, and `UpdateSessionPolicy`) to lock each portable installation (`data/.update.lock` + in-process guard) against concurrent updates while allowing separate portable copies in different folders to update independently, and to lock each active temporary update session (`HidaChat_Update_<id>.lock`) in shared `%TEMP%`.
+  - **Fixed** unawaited fire-and-forget `Task.Run()` cleanup in `UpdateChecker.vb` (`PerformUpdateFromGitHubAsync`) by awaiting `UpdateSessionPolicy.CleanupObsoleteSessionsAsync`, which identifies genuinely obsolete sessions first, always excludes the current session, skips locked/recent/in-use sessions, and re-verifies lock and age state immediately before deletion (TOCTOU protection).
+  - **Added** concurrent update check/installation re-entry protection (`_isCheckingOrUpdating`) in `UpdateChecker.CheckForUpdatesAsync` with localized `update_already_in_progress` messages across all 5 languages (`en`, `it`, `fr`, `es`, `de`) in `Localization.vb`.
+  - **Improved** `Application.xaml.vb` (`HandleApplyUpdateStartup` and `HandleCleanupUpdateStartup`) to re-acquire the session lock during `--apply-update` binary replacement and clean up unlocked session `.lock` files and `data/.update.lock` upon completion or failure.
+  - **Added** unit, concurrency, TOCTOU, and delayed-cleanup acceptance tests in `Tests/SessionTests.vb` (1474 passing regression assertions).
+
 ## [1.6.2-beta] - 2026-12-04
 
 ### Pre-release / Beta — Accurate Connection Test Diagnostics for OpenClaw and Hermes

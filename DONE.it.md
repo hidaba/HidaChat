@@ -3,6 +3,17 @@
 [![Italiano](https://img.shields.io/badge/Lingua-Italiano-green.svg)](DONE.it.md)
 [![English](https://img.shields.io/badge/Language-English-blue.svg)](DONE.md)
 
+## 2026-12-05
+
+- [x] **TASK-0086** [Media] La pulizia dell’updater può cancellare una sessione di aggiornamento ancora attiva
+  - Risultato:
+    - Aggiunto `UpdateSessionPolicy.vb` (`InstallationUpdateLock`, `UpdateSessionLock` e modulo `UpdateSessionPolicy`) con blocco per singola installazione (`data/.update.lock` + guardia in-process) per impedire aggiornamenti concorrenti della stessa installazione consentendo al contempo l'aggiornamento indipendente di copie portabili distinte, oltre al blocco per sessione temporanea (`HidaChat_Update_<id>.lock` + registro in-process).
+    - Sostituita la pulizia fire-and-forget `Task.Run()` non attesa in `UpdateChecker.vb` (`PerformUpdateFromGitHubAsync`) con `Await UpdateSessionPolicy.CleanupObsoleteSessionsAsync`, che identifica prima le sessioni effettivamente obsolete, esclude sempre la sessione corrente, protegge le sessioni bloccate/recenti/in uso e riverifica stato di lock ed età immediatamente prima dell'eliminazione (protezione TOCTOU).
+    - Aggiunta guardia in-process di rientro (`_isCheckingOrUpdating`) in `UpdateChecker.CheckForUpdatesAsync` e messaggi localizzati `update_already_in_progress` in tutte e 5 le lingue (`en`, `it`, `fr`, `es`, `de`) in `Localization.vb`.
+    - Aggiornato `Application.xaml.vb` (`HandleApplyUpdateStartup` e `HandleCleanupUpdateStartup`) per riacquisire il lock di sessione durante la sostituzione binari di `--apply-update` e ripulire i file di lock sbloccati e `data/.update.lock` al termine o in caso di errore.
+    - Collegato `UpdateSessionPolicy.vb` in `Tests/HidaChat.SessionTests.vbproj` e aggiunti test unitari, di concorrenza, TOCTOU e test di accettazione con pulizia ritardata artificialmente in `Tests/SessionTests.vb`.
+  - Verifica: Superati `dotnet build WhatsAppVB\HidaChat.vbproj --nologo` (0 avvisi, 0 errori) e `Tests/HidaChat.SessionTests.vbproj` (1474 asserzioni di regressione superate inclusi aggiornamenti portabili concorrenti con pulizia ritardata artificialmente).
+
 ## 2026-12-04
 
 - [x] **TASK-0083** [Media] Distinzione tra raggiungibilità, autenticazione e disponibilità del servizio in "Verifica Connessione"

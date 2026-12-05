@@ -393,6 +393,7 @@ Class Application
         Dim backupCreated As Boolean = False
 
         Task.Run(Sub()
+            Dim applySessionLock As UpdateSessionLock = Nothing
             Try
                 ' 1. Wait for caller process and its descendants to exit (TASK-0118)
                 dialog.UpdateStatus(If(loc IsNot Nothing, loc.Get("update_stage_closing"), "Chiusura di HidaChat e preparazione sostituzione file..."))
@@ -422,6 +423,17 @@ Class Application
                     Catch ex As Exception
                         ' Caller process could not be queried or already terminated
                     End Try
+                End If
+
+                ' Re-acquire the session lock after the caller process exits so concurrent portable updates
+                ' cannot clean up this session's temporary files during binary replacement (TASK-0086).
+                Dim tempRoot = Path.GetDirectoryName(tempDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
+                Dim sessionKey = UpdateSessionPolicy.ExtractSessionKey(tempDir)
+                Dim sessionId = If(sessionKey.StartsWith(UpdateSessionPolicy.UpdatePrefix, StringComparison.OrdinalIgnoreCase),
+                                   sessionKey.Substring(UpdateSessionPolicy.UpdatePrefix.Length),
+                                   String.Empty)
+                If Not String.IsNullOrEmpty(tempRoot) AndAlso Not String.IsNullOrEmpty(sessionId) Then
+                    UpdateSessionLock.TryAcquireWithRetry(tempRoot, sessionId, installDir, applySessionLock, maxWaitMs:=2000)
                 End If
 
                 ' Also ensure any lingering tsnetd.exe belonging to this installation has exited before file copy (TASK-0118)
@@ -481,6 +493,18 @@ Class Application
                     UpdateBackupPolicy.DeleteSafetyBackup(backupDir)
                 End If
 
+                ' Release session lock and installation update lock marker before relaunching updated app (TASK-0086)
+                If applySessionLock IsNot Nothing Then
+                    applySessionLock.KeepLockFileOnDispose = False
+                    applySessionLock.Dispose()
+                    applySessionLock = Nothing
+                End If
+                Try
+                    Dim installLockFile = Path.Combine(installDir, "data", ".update.lock")
+                    If File.Exists(installLockFile) Then File.Delete(installLockFile)
+                Catch
+                End Try
+
                 ' 5. Relaunch updated application and trigger background cleanup (TASK-0091)
                 dialog.UpdateStatus(If(loc IsNot Nothing, loc.Get("update_stage_restarting"), "Aggiornamento completato. Riavvio di HidaChat in corso..."))
                 Thread.Sleep(500)
@@ -519,7 +543,17 @@ Class Application
                     End Try
                 End If
 
-                ' Clean up temporary update assets on failure so no leftovers remain (TASK-0091)
+                ' Release session lock and clean up temporary update assets on failure so no leftovers remain (TASK-0086, TASK-0091)
+                If applySessionLock IsNot Nothing Then
+                    applySessionLock.KeepLockFileOnDispose = False
+                    applySessionLock.Dispose()
+                    applySessionLock = Nothing
+                End If
+                Try
+                    Dim installLockFile = Path.Combine(installDir, "data", ".update.lock")
+                    If File.Exists(installLockFile) Then File.Delete(installLockFile)
+                Catch
+                End Try
                 Try
                     If Not String.IsNullOrWhiteSpace(tempZipPath) AndAlso File.Exists(tempZipPath) Then
                         File.Delete(tempZipPath)
@@ -690,18 +724,24 @@ Class Application
                     Try
                         Dim parentDir = Directory.GetParent(cleanupDir)
                         If parentDir IsNot Nothing AndAlso parentDir.Name.StartsWith("HidaChat_Update", StringComparison.OrdinalIgnoreCase) AndAlso parentDir.Exists Then
-                            For attempt As Integer = 1 To 5
-                                Try
-                                    If parentDir.Exists Then parentDir.Delete(True)
-                                    Exit For
-                                Catch
-                                    Thread.Sleep(500)
-                                End Try
-                            Next
+                            Dim parentKey = UpdateSessionPolicy.ExtractSessionKey(parentDir.FullName)
+                            Dim parentTempRoot = parentDir.Parent?.FullName
+                            If String.IsNullOrEmpty(parentKey) OrElse Not UpdateSessionLock.IsSessionActive(parentTempRoot, parentKey) Then
+                                For attempt As Integer = 1 To 5
+                                    Try
+                                        If parentDir.Exists Then parentDir.Delete(True)
+                                        Exit For
+                                    Catch
+                                        Thread.Sleep(500)
+                                    End Try
+                                Next
+                            End If
                         End If
                     Catch
                     End Try
                 End If
+
+                UpdateSessionPolicy.CleanupSessionLockFile(cleanupDir, cleanupZip)
             Catch
             End Try
         End Sub)

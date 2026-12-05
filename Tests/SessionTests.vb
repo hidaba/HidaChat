@@ -435,6 +435,7 @@ Module SessionTests
             TestOtaUpdateAndProgressLogic()
             TestBulkSenderPolicy()
             Await TestTodo80And84And85Async()
+            Await TestUpdateSessionPolicyAsync()
         Finally
             NetworkProfileSync.ReleaseSessionLock("unit")
             Directory.Delete(testRoot, recursive:=True)
@@ -2480,5 +2481,207 @@ Module SessionTests
             Check(locObj.Get("connection_tooltip_timeout").Contains("{endpoint}") AndAlso locObj.Get("connection_tooltip_timeout").Contains("{seconds}"), $"connection_tooltip_timeout preserves placeholders in '{lang}'")
             Check(locObj.Get("connection_tooltip_unreachable").Contains("{endpoint}") AndAlso locObj.Get("connection_tooltip_unreachable").Contains("{error}"), $"connection_tooltip_unreachable preserves placeholders in '{lang}'")
         Next
+    End Function
+
+    Private Async Function TestUpdateSessionPolicyAsync() As Task
+        ' TASK-0086: Updater session locks, installation concurrency guard, and awaited obsolete cleanup
+        Check(UpdateSessionPolicy.ExtractSessionKey("C:\Temp\HidaChat_Update_20261205_030000_a1b2c3d4.zip") = "HidaChat_Update_20261205_030000_a1b2c3d4",
+              "ExtractSessionKey extracts canonical session key from zip path")
+        Check(UpdateSessionPolicy.ExtractSessionKey("C:\Temp\HidaChat_Update_20261205_030000_a1b2c3d4_deadbeef") = "HidaChat_Update_20261205_030000_a1b2c3d4",
+              "ExtractSessionKey normalizes fallback GUID dir to canonical session key")
+        Check(UpdateSessionPolicy.ExtractSessionKey("C:\Temp\HidaChat_Update_legacy123") = "HidaChat_Update_legacy123",
+              "ExtractSessionKey preserves legacy update prefix names")
+
+        Dim testRoot = Path.Combine(Path.GetTempPath(), $"HidaChat_UpdatePolicyTest_{Guid.NewGuid():N}")
+        Dim sharedTempRoot = Path.Combine(testRoot, "SharedTemp")
+        Dim portableDirA = Path.Combine(testRoot, "PortableA")
+        Dim portableDirB = Path.Combine(testRoot, "PortableB")
+        Directory.CreateDirectory(sharedTempRoot)
+        Directory.CreateDirectory(portableDirA)
+        Directory.CreateDirectory(portableDirB)
+
+        Try
+            ' 1. Prevent concurrent updates on the same installation while allowing separate portable copies
+            Dim installLockA As InstallationUpdateLock = Nothing
+            Dim installLockADup As InstallationUpdateLock = Nothing
+            Dim installLockATrailing As InstallationUpdateLock = Nothing
+            Dim installLockB As InstallationUpdateLock = Nothing
+
+            Check(InstallationUpdateLock.TryAcquire(portableDirA, installLockA), "InstallationUpdateLock acquired for PortableA")
+            Check(File.Exists(installLockA.LockFilePath), "InstallationUpdateLock creates portable data/.update.lock file")
+            Check(Not InstallationUpdateLock.TryAcquire(portableDirA, installLockADup), "Concurrent update on same PortableA installation is blocked")
+            Check(Not InstallationUpdateLock.TryAcquire(portableDirA & Path.DirectorySeparatorChar, installLockATrailing), "Normalized path still blocks concurrent update on PortableA")
+            Check(InstallationUpdateLock.TryAcquire(portableDirB, installLockB), "Separate PortableB installation can acquire its own update lock concurrently")
+
+            installLockA.Dispose()
+            installLockB.Dispose()
+            Check(Not InstallationUpdateLock.IsLocked(portableDirA), "Disposing InstallationUpdateLock releases PortableA")
+            Check(InstallationUpdateLock.TryAcquire(portableDirA, installLockA), "PortableA lock can be re-acquired after disposal")
+            installLockA.Dispose()
+
+            ' 2. Acceptance Test: Artificially delay cleanup and launch two updates from separate portable copies
+            Dim staleId = "20261204_010000_11111111"
+            Dim staleDir = Path.Combine(sharedTempRoot, $"HidaChat_Update_{staleId}")
+            Dim staleZip = Path.Combine(sharedTempRoot, $"HidaChat_Update_{staleId}.zip")
+            Dim staleBat = Path.Combine(sharedTempRoot, $"HidaChat_Update_{staleId}.bat")
+            Dim staleLock = Path.Combine(sharedTempRoot, $"HidaChat_Update_{staleId}.lock")
+            Directory.CreateDirectory(staleDir)
+            Dim staleInnerFile = Path.Combine(staleDir, "HidaChat.exe")
+            File.WriteAllText(staleInnerFile, "old")
+            File.WriteAllText(staleZip, "oldzip")
+            File.WriteAllText(staleBat, "@echo off")
+            File.WriteAllText(staleLock, "{}")
+            Dim staleTime = DateTime.UtcNow.AddHours(-4)
+            File.SetCreationTimeUtc(staleInnerFile, staleTime)
+            File.SetLastWriteTimeUtc(staleInnerFile, staleTime)
+            Directory.SetCreationTimeUtc(staleDir, staleTime)
+            Directory.SetLastWriteTimeUtc(staleDir, staleTime)
+            File.SetCreationTimeUtc(staleZip, staleTime)
+            File.SetLastWriteTimeUtc(staleZip, staleTime)
+            File.SetCreationTimeUtc(staleBat, staleTime)
+            File.SetLastWriteTimeUtc(staleBat, staleTime)
+            File.SetCreationTimeUtc(staleLock, staleTime)
+            File.SetLastWriteTimeUtc(staleLock, staleTime)
+
+            Dim recentId = "20261205_025000_22222222"
+            Dim recentDir = Path.Combine(sharedTempRoot, $"HidaChat_Update_{recentId}")
+            Dim recentZip = Path.Combine(sharedTempRoot, $"HidaChat_Update_{recentId}.zip")
+            Directory.CreateDirectory(recentDir)
+            File.WriteAllText(Path.Combine(recentDir, "HidaChat.exe"), "recent")
+            File.WriteAllText(recentZip, "recentzip")
+
+            Dim sessionIdA = "20261205_030000_aaaaaaaa"
+            Dim sessionIdB = "20261205_030001_bbbbbbbb"
+
+            Dim instA As InstallationUpdateLock = Nothing
+            Dim instB As InstallationUpdateLock = Nothing
+            Dim sessA As UpdateSessionLock = Nothing
+            Dim sessB As UpdateSessionLock = Nothing
+
+            Check(InstallationUpdateLock.TryAcquire(portableDirA, instA), "PortableA installation lock acquired for concurrent session test")
+            Check(UpdateSessionLock.TryAcquire(sharedTempRoot, sessionIdA, portableDirA, sessA), "SessionA lock acquired")
+
+            Try
+                File.WriteAllText(sessA.TempZipPath, "zipA")
+                Directory.CreateDirectory(sessA.TempDir)
+                Dim exeA = Path.Combine(sessA.TempDir, "HidaChat.exe")
+                File.WriteAllText(exeA, "exeA")
+                ' Backdate SessionA files to verify active lock alone prevents deletion even if timestamps are old.
+                File.SetCreationTimeUtc(sessA.TempZipPath, staleTime)
+                File.SetLastWriteTimeUtc(sessA.TempZipPath, staleTime)
+                File.SetCreationTimeUtc(exeA, staleTime)
+                File.SetLastWriteTimeUtc(exeA, staleTime)
+                Directory.SetCreationTimeUtc(sessA.TempDir, staleTime)
+                Directory.SetLastWriteTimeUtc(sessA.TempDir, staleTime)
+
+                Dim cleanupIdentifiedTcs As New TaskCompletionSource(Of Boolean)(TaskCreationOptions.RunContinuationsAsynchronously)
+                Dim resumeCleanupTcs As New TaskCompletionSource(Of Boolean)(TaskCreationOptions.RunContinuationsAsynchronously)
+
+                Dim cleanupTaskA = UpdateSessionPolicy.CleanupObsoleteSessionsAsync(
+                    tempRoot:=sharedTempRoot,
+                    currentSessionId:=sessionIdA,
+                    currentTempDir:=sessA.TempDir,
+                    currentTempZipPath:=sessA.TempZipPath,
+                    beforeDeleteHookAsync:=Async Function()
+                                               cleanupIdentifiedTcs.TrySetResult(True)
+                                               Await resumeCleanupTcs.Task
+                                           End Function)
+
+                Await cleanupIdentifiedTcs.Task
+
+                ' Launch PortableB update in the same shared TEMP while PortableA cleanup is artificially delayed.
+                Check(InstallationUpdateLock.TryAcquire(portableDirB, instB), "PortableB installation lock acquired concurrently")
+                Check(UpdateSessionLock.TryAcquire(sharedTempRoot, sessionIdB, portableDirB, sessB), "SessionB lock acquired concurrently")
+                File.WriteAllText(sessB.TempZipPath, "zipB")
+                Directory.CreateDirectory(sessB.TempDir)
+                Dim exeB = Path.Combine(sessB.TempDir, "HidaChat.exe")
+                File.WriteAllText(exeB, "exeB")
+
+                Dim cleanedByB = Await UpdateSessionPolicy.CleanupObsoleteSessionsAsync(
+                    tempRoot:=sharedTempRoot,
+                    currentSessionId:=sessionIdB,
+                    currentTempDir:=sessB.TempDir,
+                    currentTempZipPath:=sessB.TempZipPath,
+                    beforeDeleteHookAsync:=Async Function()
+                                               Await Task.Delay(50)
+                                           End Function)
+
+                Check(File.Exists(sessA.TempZipPath) AndAlso File.Exists(exeA) AndAlso File.Exists(sessA.LockFilePath),
+                      "PortableB cleanup did NOT delete active locked SessionA files")
+                Check(File.Exists(recentZip) AndAlso Directory.Exists(recentDir),
+                      "PortableB cleanup preserved recent unlocked session (< 2h)")
+
+                ' Resume PortableA's artificially delayed cleanup.
+                resumeCleanupTcs.TrySetResult(True)
+                Dim cleanedByA = Await cleanupTaskA
+
+                Check(cleanedByA >= 1 OrElse cleanedByB >= 1, "At least one cleanup removed the genuinely obsolete session")
+                Check(Not Directory.Exists(staleDir) AndAlso Not File.Exists(staleZip) AndAlso Not File.Exists(staleBat) AndAlso Not File.Exists(staleLock),
+                      "Genuinely obsolete unlocked session was completely removed")
+                Check(File.Exists(sessA.TempZipPath) AndAlso File.Exists(exeA) AndAlso File.Exists(sessA.LockFilePath),
+                      "SessionA files remained intact after SessionA cleanup")
+                Check(File.Exists(sessB.TempZipPath) AndAlso File.Exists(exeB) AndAlso File.Exists(sessB.LockFilePath),
+                      "SessionB files remained intact after delayed SessionA cleanup")
+                Check(File.Exists(recentZip) AndAlso Directory.Exists(recentDir),
+                      "Recent session remained intact after delayed SessionA cleanup")
+
+                ' 3. Verify TOCTOU re-check: session becomes locked during artificial delay before deletion
+                Dim raceId = "20261204_020000_33333333"
+                Dim raceDir = Path.Combine(sharedTempRoot, $"HidaChat_Update_{raceId}")
+                Directory.CreateDirectory(raceDir)
+                Dim raceFile = Path.Combine(raceDir, "payload.bin")
+                File.WriteAllText(raceFile, "race")
+                File.SetCreationTimeUtc(raceFile, staleTime)
+                File.SetLastWriteTimeUtc(raceFile, staleTime)
+                Directory.SetCreationTimeUtc(raceDir, staleTime)
+                Directory.SetLastWriteTimeUtc(raceDir, staleTime)
+
+                Dim raceLock As UpdateSessionLock = Nothing
+                Dim cleanedRace = Await UpdateSessionPolicy.CleanupObsoleteSessionsAsync(
+                    tempRoot:=sharedTempRoot,
+                    currentSessionId:=sessionIdA,
+                    currentTempDir:=sessA.TempDir,
+                    currentTempZipPath:=sessA.TempZipPath,
+                    beforeDeleteHookAsync:=Function()
+                                               UpdateSessionLock.TryAcquire(sharedTempRoot, raceId, portableDirB, raceLock)
+                                               Return Task.CompletedTask
+                                           End Function)
+                Check(File.Exists(raceFile), "TOCTOU re-check prevented deletion of session locked during cleanup delay")
+                raceLock?.Dispose()
+
+                ' 4. Verify handoff lock retention and CleanupSessionLockFile
+                sessB.KeepLockFileOnDispose = True
+                sessB.Dispose()
+                Check(File.Exists(sessB.LockFilePath), "KeepLockFileOnDispose preserves lock file path for updater handoff")
+                Dim handoffLock As UpdateSessionLock = Nothing
+                Check(UpdateSessionLock.TryAcquireWithRetry(sharedTempRoot, sessionIdB, portableDirB, handoffLock, maxWaitMs:=500),
+                      "Updater handoff re-acquires session lock after caller releases")
+                handoffLock.KeepLockFileOnDispose = True
+                handoffLock.Dispose()
+                UpdateSessionPolicy.CleanupSessionLockFile(sessB.TempDir, sessB.TempZipPath)
+                Check(Not File.Exists(sessB.LockFilePath), "CleanupSessionLockFile deletes unlocked session lock file")
+            Finally
+                sessA?.Dispose()
+                sessB?.Dispose()
+                instA?.Dispose()
+                instB?.Dispose()
+            End Try
+
+            ' 5. Localization parity for update_already_in_progress across all 5 languages
+            Dim seenInProgress As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+            For Each lang In {"en", "it", "fr", "es", "de"}
+                Dim locObj = AppLocalizations.CreateForLanguage(lang)
+                Dim val = locObj.Get("update_already_in_progress")
+                Check(Not String.IsNullOrWhiteSpace(val) AndAlso val <> "update_already_in_progress",
+                      $"update_already_in_progress localized in '{lang}'")
+                seenInProgress.Add(val)
+            Next
+            Check(seenInProgress.Count = 5, "update_already_in_progress has 5 distinct translations")
+        Finally
+            Try
+                If Directory.Exists(testRoot) Then Directory.Delete(testRoot, True)
+            Catch
+            End Try
+        End Try
     End Function
 End Module

@@ -16,6 +16,7 @@ Imports System.Text.RegularExpressions
 ''' </summary>
 Public Class UpdateChecker
     Private Shared _hasChecked As Boolean = False
+    Private Shared _isCheckingOrUpdating As Integer = 0
     Private Shared ReadOnly _httpClient As New HttpClient()
     Private Shared ReadOnly _downloadClient As HttpClient = UpdateDownloadPolicy.CreateDedicatedDownloadClient(Constants.AppVersion)
     Private Shared ReadOnly _logLock As New Object()
@@ -199,90 +200,108 @@ Public Class UpdateChecker
     End Function
 
     ''' <summary>
-    ''' Controlla la presenza di aggiornamenti su GitHub Releases ed eventualmente esegue il download ed installazione.
+    ''' Checks for updates on GitHub Releases and performs download and installation when appropriate.
+    ''' Prevents concurrent update checks or installations within the same installation.
     ''' </summary>
-    ''' <param name="settings">Controller delle impostazioni utente.</param>
-    ''' <param name="accountManager">Gestore degli account.</param>
-    ''' <param name="force">Se true, forza il controllo ignorando le impostazioni automatiche all'avvio.</param>
+    ''' <param name="settings">User settings controller.</param>
+    ''' <param name="accountManager">Account manager instance.</param>
+    ''' <param name="force">When True, forces a manual check regardless of startup auto-check settings.</param>
     Public Shared Async Function CheckForUpdatesAsync(
         settings As SettingsController,
         accountManager As AccountManager,
         Optional force As Boolean = False
     ) As Task
         If Not force AndAlso _hasChecked Then Return
-        _hasChecked = True
 
         Dim installDir = Path.GetDirectoryName(Process.GetCurrentProcess().MainModule.FileName)
         Dim loc = settings?.Localizations
 
-        If Not force AndAlso Not settings.CheckForUpdates Then
-            Log("Update check on launch is disabled by user.")
+        If Interlocked.CompareExchange(_isCheckingOrUpdating, 1, 0) <> 0 Then
+            Log("Concurrent update check skipped: another check or update is already in progress.")
+            If force Then
+                Dim busyMsg = If(loc IsNot Nothing,
+                    loc.Get("update_already_in_progress"),
+                    "An update is already in progress for this installation. Please wait for it to finish.")
+                Dim busyTitle = If(loc IsNot Nothing, loc.Get("update_dialog_title"), "HidaChat Update")
+                ShowMessageBox(busyMsg, busyTitle, MessageBoxButton.OK, MessageBoxImage.Information)
+            End If
             Return
         End If
 
         Try
-            ' 1. Tenta la verifica tramite le API di GitHub Releases
-            Dim releaseInfo = Await FetchGitHubReleaseInfoAsync(settings.UseBetaChannel)
-            If releaseInfo IsNot Nothing Then
-                Dim remoteVersion = releaseInfo.Version
-                Dim downloadUrl = releaseInfo.DownloadUrl
+            _hasChecked = True
 
-                Log($"GitHub Release check: Current={Constants.AppVersion}, Remote={remoteVersion}")
+            If Not force AndAlso Not settings.CheckForUpdates Then
+                Log("Update check on launch is disabled by user.")
+                Return
+            End If
 
-                If IsNewerVersion(remoteVersion, Constants.AppVersion) Then
-                    If Not String.IsNullOrEmpty(downloadUrl) Then
-                        Await PerformUpdateFromGitHubAsync(releaseInfo, installDir, settings)
+            Try
+                ' 1. Check remote version via GitHub Releases API
+                Dim releaseInfo = Await FetchGitHubReleaseInfoAsync(settings.UseBetaChannel)
+                If releaseInfo IsNot Nothing Then
+                    Dim remoteVersion = releaseInfo.Version
+                    Dim downloadUrl = releaseInfo.DownloadUrl
+
+                    Log($"GitHub Release check: Current={Constants.AppVersion}, Remote={remoteVersion}")
+
+                    If IsNewerVersion(remoteVersion, Constants.AppVersion) Then
+                        If Not String.IsNullOrEmpty(downloadUrl) Then
+                            Await PerformUpdateFromGitHubAsync(releaseInfo, installDir, settings, isManualCheck:=force)
+                            Return
+                        Else
+                            Log("GitHub release found but no ZIP asset attached.")
+                            If force Then
+                                Dim noAssetMsg = If(loc IsNot Nothing,
+                                    loc.Get("update_no_asset"),
+                                    "Nessun pacchetto di aggiornamento valido allegato alla versione remota.")
+                                Dim noAssetTitle = If(loc IsNot Nothing, loc.Get("update_check_failed_title"), "Verifica Aggiornamenti")
+                                ShowMessageBox(noAssetMsg, noAssetTitle, MessageBoxButton.OK, MessageBoxImage.Warning)
+                            End If
+                            Return
+                        End If
+                    ElseIf CleanVersionString(remoteVersion).Equals(CleanVersionString(Constants.AppVersion), StringComparison.OrdinalIgnoreCase) Then
+                        If force Then
+                            Dim msg = If(loc IsNot Nothing,
+                                loc.Get("update_already_latest", New Dictionary(Of String, String) From {{"version", Constants.AppVersion}}),
+                                $"Hai già la versione più recente (v{Constants.AppVersion})!")
+                            Dim title = If(loc IsNot Nothing, loc.Get("update_already_latest_title"), "Aggiornato")
+                            ShowMessageBox(msg, title, MessageBoxButton.OK, MessageBoxImage.Information)
+                        End If
                         Return
                     Else
-                        Log("GitHub release found but no ZIP asset attached.")
                         If force Then
-                            Dim noAssetMsg = If(loc IsNot Nothing,
-                                loc.Get("update_no_asset"),
-                                "Nessun pacchetto di aggiornamento valido allegato alla versione remota.")
-                            Dim noAssetTitle = If(loc IsNot Nothing, loc.Get("update_check_failed_title"), "Verifica Aggiornamenti")
-                            ShowMessageBox(noAssetMsg, noAssetTitle, MessageBoxButton.OK, MessageBoxImage.Warning)
+                            Dim msg = If(loc IsNot Nothing,
+                                loc.Get("update_no_new_version", New Dictionary(Of String, String) From {{"remote", remoteVersion}, {"current", Constants.AppVersion}}),
+                                $"La versione remota (v{remoteVersion}) è precedente o uguale a quella corrente (v{Constants.AppVersion}).")
+                            Dim title = If(loc IsNot Nothing, loc.Get("update_no_new_version_title"), "Aggiornamento")
+                            ShowMessageBox(msg, title, MessageBoxButton.OK, MessageBoxImage.Information)
                         End If
                         Return
                     End If
-                ElseIf CleanVersionString(remoteVersion).Equals(CleanVersionString(Constants.AppVersion), StringComparison.OrdinalIgnoreCase) Then
-                    If force Then
-                        Dim msg = If(loc IsNot Nothing,
-                            loc.Get("update_already_latest", New Dictionary(Of String, String) From {{"version", Constants.AppVersion}}),
-                            $"Hai già la versione più recente (v{Constants.AppVersion})!")
-                        Dim title = If(loc IsNot Nothing, loc.Get("update_already_latest_title"), "Aggiornato")
-                        ShowMessageBox(msg, title, MessageBoxButton.OK, MessageBoxImage.Information)
-                    End If
-                    Return
                 Else
+                    Log("GitHub release info could not be fetched or endpoint unreachable.")
                     If force Then
-                        Dim msg = If(loc IsNot Nothing,
-                            loc.Get("update_no_new_version", New Dictionary(Of String, String) From {{"remote", remoteVersion}, {"current", Constants.AppVersion}}),
-                            $"La versione remota (v{remoteVersion}) è precedente o uguale a quella corrente (v{Constants.AppVersion}).")
-                        Dim title = If(loc IsNot Nothing, loc.Get("update_no_new_version_title"), "Aggiornamento")
-                        ShowMessageBox(msg, title, MessageBoxButton.OK, MessageBoxImage.Information)
+                        Dim failMsg = If(loc IsNot Nothing,
+                            loc.Get("update_check_failed_network"),
+                            "Impossibile verificare la presenza di aggiornamenti. Verifica la connessione Internet o riprova più tardi.")
+                        Dim failTitle = If(loc IsNot Nothing, loc.Get("update_check_failed_title"), "Verifica Aggiornamenti")
+                        ShowMessageBox(failMsg, failTitle, MessageBoxButton.OK, MessageBoxImage.Warning)
                     End If
-                    Return
                 End If
-            Else
-                Log("GitHub release info could not be fetched or endpoint unreachable.")
+
+            Catch ex As Exception
+                Log($"GitHub update check error: {ex.Message}")
                 If force Then
                     Dim failMsg = If(loc IsNot Nothing,
-                        loc.Get("update_check_failed_network"),
-                        "Impossibile verificare la presenza di aggiornamenti. Verifica la connessione Internet o riprova più tardi.")
+                        loc.Get("update_check_failed", New Dictionary(Of String, String) From {{"error", ex.Message}}),
+                        "Errore durante la verifica degli aggiornamenti:" & vbCrLf & vbCrLf & ex.Message)
                     Dim failTitle = If(loc IsNot Nothing, loc.Get("update_check_failed_title"), "Verifica Aggiornamenti")
                     ShowMessageBox(failMsg, failTitle, MessageBoxButton.OK, MessageBoxImage.Warning)
                 End If
-            End If
-
-        Catch ex As Exception
-            Log($"GitHub update check error: {ex.Message}")
-            If force Then
-                Dim failMsg = If(loc IsNot Nothing,
-                    loc.Get("update_check_failed", New Dictionary(Of String, String) From {{"error", ex.Message}}),
-                    "Errore durante la verifica degli aggiornamenti:" & vbCrLf & vbCrLf & ex.Message)
-                Dim failTitle = If(loc IsNot Nothing, loc.Get("update_check_failed_title"), "Verifica Aggiornamenti")
-                ShowMessageBox(failMsg, failTitle, MessageBoxButton.OK, MessageBoxImage.Warning)
-            End If
+            End Try
+        Finally
+            Interlocked.Exchange(_isCheckingOrUpdating, 0)
         End Try
     End Function
 
@@ -475,19 +494,21 @@ Public Class UpdateChecker
     End Function
 
     ''' <summary>
-    ''' Scarica l'archivio ZIP da GitHub Releases tramite streaming su disco, verifica l'integrità crittografica SHA-256 (Fail-Closed)
-    ''' e l'eventuale firma digitale Authenticode, estrae i file e riavvia l'applicazione tramite script batch protetto.
+    ''' Streams the update ZIP archive from GitHub Releases to disk, verifies SHA-256 integrity (Fail-Closed)
+    ''' and optional Authenticode signature, protects active sessions and installation with locks,
+    ''' runs awaited obsolete-session cleanup, extracts files, and launches the updater process.
     ''' </summary>
     Private Shared Async Function PerformUpdateFromGitHubAsync(
         releaseInfo As ReleaseInfo,
         installDir As String,
-        settings As SettingsController
+        settings As SettingsController,
+        Optional isManualCheck As Boolean = False
     ) As Task
         Dim latestVersion = releaseInfo.Version
         Dim downloadUrl = releaseInfo.DownloadUrl
         Dim loc = settings?.Localizations
 
-        ' Verifica preventiva dei permessi di scrittura nella cartella corrente
+        ' Pre-check write permissions in the current installation directory
         Dim testFile = Path.Combine(installDir, ".update_test")
         Try
             File.WriteAllText(testFile, "test")
@@ -506,182 +527,308 @@ Public Class UpdateChecker
             Return
         End Try
 
-        Dim promptMsg = If(loc IsNot Nothing,
-            loc.Get("update_available_prompt", New Dictionary(Of String, String) From {{"version", latestVersion}}),
-            $"È disponibile una nuova versione di HidaChat (v{latestVersion})!" & vbCrLf & vbCrLf &
-            "Desideri scaricare ed installare l'aggiornamento ora?")
-        Dim promptTitle = If(loc IsNot Nothing, loc.Get("update_available_title"), "Aggiornamento Disponibile")
-        Dim result = ShowMessageBoxConfirm(
-            promptMsg,
-            promptTitle,
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Question
-        )
-
-        If result <> MessageBoxResult.Yes Then Return
-
-        If Application.Current IsNot Nothing Then
-            Try
-                If Application.Current.Dispatcher.CheckAccess() Then
-                    System.Windows.Input.Mouse.OverrideCursor = System.Windows.Input.Cursors.Wait
-                Else
-                    Application.Current.Dispatcher.Invoke(Sub()
-                        System.Windows.Input.Mouse.OverrideCursor = System.Windows.Input.Cursors.Wait
-                    End Sub)
-                End If
-            Catch
-            End Try
-        End If
-
-        ' 1. Verifica dell'impronta crittografica SHA-256 (Fail-Closed)
-        Dim expectedHash = releaseInfo.ExpectedSha256
-
-        ' Se non presente nelle note di rilascio, prova a scaricare il file di checksum allegato agli asset
-        If String.IsNullOrEmpty(expectedHash) AndAlso Not String.IsNullOrEmpty(releaseInfo.Sha256Url) Then
-            Try
-                Log($"Downloading SHA-256 checksum file from: {releaseInfo.Sha256Url}")
-                Dim checksumContent = Await _httpClient.GetStringAsync(releaseInfo.Sha256Url)
-                expectedHash = ExtractSha256FromText(checksumContent, releaseInfo.ZipFileName)
-            Catch ex As Exception
-                Log($"Could not download or parse checksum asset: {ex.Message}")
-            End Try
-        End If
-
-        ' FAIL-CLOSED: Se non è presente alcun checksum SHA-256 verificabile, blocca tassativamente l'aggiornamento
-        If String.IsNullOrEmpty(expectedHash) Then
-            Log("Security fail-closed: no valid SHA-256 checksum found for this release.")
-            Dim missingChecksumMsg = If(loc IsNot Nothing,
-                loc.Get("update_missing_checksum"),
-                "Impossibile verificare l'integrità dell'aggiornamento." & vbCrLf & vbCrLf &
-                "Nessun checksum crittografico SHA-256 valido è stato fornito con questa versione su GitHub." & vbCrLf & vbCrLf &
-                "L'aggiornamento è stato interrotto per garantire la sicurezza del sistema.")
-            ShowMessageBox(
-                missingChecksumMsg,
-                If(loc IsNot Nothing, loc.Get("update_integrity_failed_title"), "Errore Integrità Aggiornamento"),
-                MessageBoxButton.OK,
-                MessageBoxImage.Error
-            )
+        ' Acquire per-installation lock to prevent concurrent updates of the same installation (TASK-0086)
+        Dim installLock As InstallationUpdateLock = Nothing
+        If Not InstallationUpdateLock.TryAcquire(installDir, installLock) Then
+            Log($"Concurrent update prevented: another update is already active for installation '{installDir}'.")
+            If isManualCheck Then
+                Dim busyMsg = If(loc IsNot Nothing,
+                    loc.Get("update_already_in_progress"),
+                    "An update is already in progress for this installation. Please wait for it to finish.")
+                Dim busyTitle = If(loc IsNot Nothing, loc.Get("update_dialog_title"), "HidaChat Update")
+                ShowMessageBox(busyMsg, busyTitle, MessageBoxButton.OK, MessageBoxImage.Information)
+            End If
             Return
         End If
 
-        Dim updateSessionId = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss") & "_" & Guid.NewGuid().ToString("N").Substring(0, 8)
-        Dim tempZipPath = Path.Combine(Path.GetTempPath(), $"HidaChat_Update_{updateSessionId}.zip")
-        Dim tempDir = Path.Combine(Path.GetTempPath(), $"HidaChat_Update_{updateSessionId}")
-        Dim updateLaunched As Boolean = False
-        Dim dialog As UpdateProgressDialog = Nothing
+        Using installLock
+            Dim promptMsg = If(loc IsNot Nothing,
+                loc.Get("update_available_prompt", New Dictionary(Of String, String) From {{"version", latestVersion}}),
+                $"È disponibile una nuova versione di HidaChat (v{latestVersion})!" & vbCrLf & vbCrLf &
+                "Desideri scaricare ed installare l'aggiornamento ora?")
+            Dim promptTitle = If(loc IsNot Nothing, loc.Get("update_available_title"), "Aggiornamento Disponibile")
+            Dim result = ShowMessageBoxConfirm(
+                promptMsg,
+                promptTitle,
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question
+            )
 
-        ' Asynchronous non-blocking cleanup of stale temporary update leftovers from previous sessions.
-        ' Protect current update session and any recent concurrent sessions (< 2 hours old) (TASK-0091).
-        Dim cleanupBgTask = Task.Run(Sub()
-            Try
-                Dim tempPath = Path.GetTempPath()
-                Dim cutoff = DateTime.UtcNow.AddHours(-2)
-                For Each dirPath In Directory.EnumerateDirectories(tempPath, "HidaChat_Update*")
-                    Try
-                        If dirPath.Equals(tempDir, StringComparison.OrdinalIgnoreCase) Then Continue For
-                        Dim di As New DirectoryInfo(dirPath)
-                        If di.LastWriteTimeUtc < cutoff AndAlso di.CreationTimeUtc < cutoff Then
-                            Directory.Delete(dirPath, True)
-                        End If
-                    Catch
-                    End Try
-                Next
-                For Each filePath In Directory.EnumerateFiles(tempPath, "HidaChat_Update*.zip")
-                    Try
-                        If filePath.Equals(tempZipPath, StringComparison.OrdinalIgnoreCase) Then Continue For
-                        Dim fi As New FileInfo(filePath)
-                        If fi.LastWriteTimeUtc < cutoff AndAlso fi.CreationTimeUtc < cutoff Then
-                            File.Delete(filePath)
-                        End If
-                    Catch
-                    End Try
-                Next
-            Catch
-            End Try
-        End Sub)
+            If result <> MessageBoxResult.Yes Then Return
 
-        Try
-            If File.Exists(tempZipPath) Then File.Delete(tempZipPath)
-        Catch
-        End Try
-
-        ' Mostra la finestra di avanzamento grafica (TODO #87)
-        If Application.Current IsNot Nothing AndAlso Application.Current.Dispatcher IsNot Nothing Then
-            If Application.Current.Dispatcher.CheckAccess() Then
-                dialog = New UpdateProgressDialog(loc, latestVersion)
-                dialog.Show()
-            Else
-                Application.Current.Dispatcher.Invoke(Sub()
-                    dialog = New UpdateProgressDialog(loc, latestVersion)
-                    dialog.Show()
-                End Sub)
-            End If
-        End If
-
-        Try
-            ' 2. Scarica lo ZIP da GitHub tramite streaming su disco con indicatore di progresso in tempo reale (TODO #87, TASK-0117)
-            Log($"Downloading update zip (streaming) from: {downloadUrl}")
-            Using cts As New CancellationTokenSource(UpdateDownloadPolicy.DefaultDownloadTimeout)
-                Dim ct = cts.Token
-                Dim progress = New Progress(Of UpdateDownloadPolicy.DownloadProgressReport)(Sub(report)
-                    If dialog IsNot Nothing Then
-                        If Not report.IsIndeterminate Then
-                            Dim info = If(loc IsNot Nothing,
-                                loc.Get("update_stage_download_progress", New Dictionary(Of String, String) From {
-                                    {"downloadedMb", report.FormattedDownloadedMb},
-                                    {"totalMb", report.FormattedTotalMb},
-                                    {"percent", Math.Floor(report.Percentage).ToString()}
-                                }),
-                                $"Scaricati {report.FormattedDownloadedMb} MB di {report.FormattedTotalMb} MB ({Math.Floor(report.Percentage)}%)")
-                            dialog.SetProgress(report.Percentage, progressText:=info)
-                        Else
-                            dialog.SetProgress(-1, progressText:=$"{report.FormattedDownloadedMb} MB")
-                        End If
-                    End If
-                End Sub)
-
-                Await UpdateDownloadPolicy.DownloadFileStreamingAsync(downloadUrl, tempZipPath, _downloadClient, progress, ct)
-            End Using
-        Catch ex As Exception
-            Log($"Download failed or timed out: {ex.Message}")
-            If dialog IsNot Nothing Then
+            If Application.Current IsNot Nothing Then
                 Try
-                    dialog.Close()
+                    If Application.Current.Dispatcher.CheckAccess() Then
+                        System.Windows.Input.Mouse.OverrideCursor = System.Windows.Input.Cursors.Wait
+                    Else
+                        Application.Current.Dispatcher.Invoke(Sub()
+                            System.Windows.Input.Mouse.OverrideCursor = System.Windows.Input.Cursors.Wait
+                        End Sub)
+                    End If
                 Catch
                 End Try
-                dialog = Nothing
             End If
-            Dim dlErrMsg = If(loc IsNot Nothing,
-                loc.Get("update_download_error", New Dictionary(Of String, String) From {{"error", ex.Message}}),
-                "Download dell'aggiornamento non riuscito o timeout superato:" & vbCrLf & vbCrLf & ex.Message)
-            ShowMessageBox(
-                dlErrMsg,
-                If(loc IsNot Nothing, loc.Get("update_download_error_title"), "Errore Download Aggiornamento"),
-                MessageBoxButton.OK,
-                MessageBoxImage.Error
-            )
+
+            ' 1. Verify SHA-256 cryptographic checksum availability (Fail-Closed)
+            Dim expectedHash = releaseInfo.ExpectedSha256
+
+            ' If absent from release notes, download the attached checksum asset
+            If String.IsNullOrEmpty(expectedHash) AndAlso Not String.IsNullOrEmpty(releaseInfo.Sha256Url) Then
+                Try
+                    Log($"Downloading SHA-256 checksum file from: {releaseInfo.Sha256Url}")
+                    Dim checksumContent = Await _httpClient.GetStringAsync(releaseInfo.Sha256Url)
+                    expectedHash = ExtractSha256FromText(checksumContent, releaseInfo.ZipFileName)
+                Catch ex As Exception
+                    Log($"Could not download or parse checksum asset: {ex.Message}")
+                End Try
+            End If
+
+            ' FAIL-CLOSED: Abort strictly if no verifiable SHA-256 checksum is available
+            If String.IsNullOrEmpty(expectedHash) Then
+                Log("Security fail-closed: no valid SHA-256 checksum found for this release.")
+                Dim missingChecksumMsg = If(loc IsNot Nothing,
+                    loc.Get("update_missing_checksum"),
+                    "Impossibile verificare l'integrità dell'aggiornamento." & vbCrLf & vbCrLf &
+                    "Nessun checksum crittografico SHA-256 valido è stato fornito con questa versione su GitHub." & vbCrLf & vbCrLf &
+                    "L'aggiornamento è stato interrotto per garantire la sicurezza del sistema.")
+                ShowMessageBox(
+                    missingChecksumMsg,
+                    If(loc IsNot Nothing, loc.Get("update_integrity_failed_title"), "Errore Integrità Aggiornamento"),
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error
+                )
+                Return
+            End If
+
+            Dim tempRoot = Path.GetTempPath()
+            Dim updateSessionId = UpdateSessionPolicy.CreateSessionId()
+            Dim sessionLock As UpdateSessionLock = Nothing
+            If Not UpdateSessionLock.TryAcquire(tempRoot, updateSessionId, installDir, sessionLock) Then
+                Throw New IOException($"Unable to acquire exclusive update session lock for session '{updateSessionId}'.")
+            End If
+
+            Dim tempZipPath = sessionLock.TempZipPath
+            Dim tempDir = sessionLock.TempDir
+            Dim updateLaunched As Boolean = False
+            Dim dialog As UpdateProgressDialog = Nothing
+
             Try
-                If File.Exists(tempZipPath) Then File.Delete(tempZipPath)
-            Catch
-            End Try
-            Return
-        End Try
+                ' Identify genuinely obsolete sessions first, exclude the current session, protect active locked sessions,
+                ' and await completion before downloading or extracting files (TASK-0086).
+                Try
+                    Dim cleanedCount = Await UpdateSessionPolicy.CleanupObsoleteSessionsAsync(
+                        tempRoot:=tempRoot,
+                        currentSessionId:=updateSessionId,
+                        currentTempDir:=tempDir,
+                        currentTempZipPath:=tempZipPath
+                    )
+                    If cleanedCount > 0 Then
+                        Log($"Cleaned up {cleanedCount} obsolete update session(s) before download.")
+                    End If
+                Catch cleanupEx As Exception
+                    Log($"Obsolete update session cleanup warning: {cleanupEx.Message}")
+                End Try
 
-        Try
-            ' 3. Verifica di integritÃ  crittografica (SHA-256 calcolato direttamente dal file)
-            If dialog IsNot Nothing Then
-                dialog.SetIndeterminate(True)
-                dialog.UpdateStatus(If(loc IsNot Nothing, loc.Get("update_stage_verifying"), "Verifica integritÃ  crittografica SHA-256 e firma..."), "")
-            End If
+                Try
+                    If File.Exists(tempZipPath) Then File.Delete(tempZipPath)
+                Catch
+                End Try
 
-            Dim computedSha256 As String
-            Using fs = File.OpenRead(tempZipPath)
-                computedSha256 = Await ComputeSha256Async(fs)
-            End Using
-            Log($"Downloaded update file SHA-256: {computedSha256}")
+                ' Show the update progress dialog
+                If Application.Current IsNot Nothing AndAlso Application.Current.Dispatcher IsNot Nothing Then
+                    If Application.Current.Dispatcher.CheckAccess() Then
+                        dialog = New UpdateProgressDialog(loc, latestVersion)
+                        dialog.Show()
+                    Else
+                        Application.Current.Dispatcher.Invoke(Sub()
+                            dialog = New UpdateProgressDialog(loc, latestVersion)
+                            dialog.Show()
+                        End Sub)
+                    End If
+                End If
 
-            If Not String.Equals(computedSha256, expectedHash, StringComparison.OrdinalIgnoreCase) Then
-                Log($"SHA-256 mismatch! Computed: {computedSha256}, Expected: {expectedHash}")
+                Try
+                    ' 2. Stream ZIP archive from GitHub directly to disk with live progress reporting (TASK-0117)
+                    Log($"Downloading update zip (streaming) from: {downloadUrl}")
+                    Using cts As New CancellationTokenSource(UpdateDownloadPolicy.DefaultDownloadTimeout)
+                        Dim ct = cts.Token
+                        Dim progress = New Progress(Of UpdateDownloadPolicy.DownloadProgressReport)(Sub(report)
+                            If dialog IsNot Nothing Then
+                                If Not report.IsIndeterminate Then
+                                    Dim info = If(loc IsNot Nothing,
+                                        loc.Get("update_stage_download_progress", New Dictionary(Of String, String) From {
+                                            {"downloadedMb", report.FormattedDownloadedMb},
+                                            {"totalMb", report.FormattedTotalMb},
+                                            {"percent", Math.Floor(report.Percentage).ToString()}
+                                        }),
+                                        $"Scaricati {report.FormattedDownloadedMb} MB di {report.FormattedTotalMb} MB ({Math.Floor(report.Percentage)}%)")
+                                    dialog.SetProgress(report.Percentage, progressText:=info)
+                                Else
+                                    dialog.SetProgress(-1, progressText:=$"{report.FormattedDownloadedMb} MB")
+                                End If
+                            End If
+                        End Sub)
+
+                        Await UpdateDownloadPolicy.DownloadFileStreamingAsync(downloadUrl, tempZipPath, _downloadClient, progress, ct)
+                    End Using
+                Catch ex As Exception
+                    Log($"Download failed or timed out: {ex.Message}")
+                    If dialog IsNot Nothing Then
+                        Try
+                            dialog.Close()
+                        Catch
+                        End Try
+                        dialog = Nothing
+                    End If
+                    Dim dlErrMsg = If(loc IsNot Nothing,
+                        loc.Get("update_download_error", New Dictionary(Of String, String) From {{"error", ex.Message}}),
+                        "Download dell'aggiornamento non riuscito o timeout superato:" & vbCrLf & vbCrLf & ex.Message)
+                    ShowMessageBox(
+                        dlErrMsg,
+                        If(loc IsNot Nothing, loc.Get("update_download_error_title"), "Errore Download Aggiornamento"),
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Error
+                    )
+                    Return
+                End Try
+
+                ' 3. Verify cryptographic SHA-256 integrity directly from downloaded file
+                If dialog IsNot Nothing Then
+                    dialog.SetIndeterminate(True)
+                    dialog.UpdateStatus(If(loc IsNot Nothing, loc.Get("update_stage_verifying"), "Verifica integritÃ  crittografica SHA-256 e firma..."), "")
+                End If
+
+                Dim computedSha256 As String
+                Using fs = File.OpenRead(tempZipPath)
+                    computedSha256 = Await ComputeSha256Async(fs)
+                End Using
+                Log($"Downloaded update file SHA-256: {computedSha256}")
+
+                If Not String.Equals(computedSha256, expectedHash, StringComparison.OrdinalIgnoreCase) Then
+                    Log($"SHA-256 mismatch! Computed: {computedSha256}, Expected: {expectedHash}")
+                    If dialog IsNot Nothing Then
+                        Try
+                            dialog.Close()
+                        Catch
+                        End Try
+                        dialog = Nothing
+                    End If
+                    Dim mismatchMsg = If(loc IsNot Nothing,
+                        loc.Get("update_checksum_mismatch", New Dictionary(Of String, String) From {{"computed", computedSha256}, {"expected", expectedHash}}),
+                        "Verifica di integritÃ  fallita!" & vbCrLf & vbCrLf &
+                        "L'impronta crittografica SHA-256 del file di aggiornamento scaricato non corrisponde a quella attesa:" & vbCrLf & vbCrLf &
+                        $"Hash calcolato: {computedSha256}" & vbCrLf &
+                        $"Hash atteso:    {expectedHash}" & vbCrLf & vbCrLf &
+                        "L'aggiornamento Ã¨ stato interrotto per garantire la sicurezza del sistema.")
+                    ShowMessageBox(
+                        mismatchMsg,
+                        If(loc IsNot Nothing, loc.Get("update_integrity_failed_title"), "Errore IntegritÃ  Aggiornamento"),
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Error
+                    )
+                    Return
+                Else
+                    Log($"Update integrity verified successfully with SHA-256: {computedSha256}")
+                End If
+
+                ' 4. Extract archive into the locked session directory
+                If dialog IsNot Nothing Then
+                    dialog.UpdateStatus(If(loc IsNot Nothing, loc.Get("update_stage_extracting"), "Estrazione dei file di aggiornamento..."), "")
+                End If
+
+                If Directory.Exists(tempDir) Then
+                    Try
+                        Directory.Delete(tempDir, True)
+                    Catch
+                        tempDir = Path.Combine(tempRoot, $"HidaChat_Update_{updateSessionId}_{Guid.NewGuid():N}")
+                    End Try
+                End If
+                Directory.CreateDirectory(tempDir)
+                ZipFile.ExtractToDirectory(tempZipPath, tempDir, True)
+
+                ' Resolve optional nested subfolder extracted from the ZIP archive
+                Dim sourceDir = tempDir
+                Dim exeInTemp = Directory.GetFiles(tempDir, "HidaChat.exe", SearchOption.AllDirectories)
+                If exeInTemp.Length > 0 Then
+                    sourceDir = Path.GetDirectoryName(exeInTemp(0))
+
+                    ' 4b. Verify Authenticode digital signature when present on the executable
+                    Dim auth = VerifyAuthenticodeSignature(exeInTemp(0))
+                    If auth.HasSignature Then
+                        Log($"Authenticode signature detected: Valid={auth.IsValid}, Signer={auth.SignerName}")
+                        If Not auth.IsValid Then
+                            Log("Security abort: Authenticode signature is present but INVALID.")
+                            If dialog IsNot Nothing Then
+                                Try
+                                    dialog.Close()
+                                Catch
+                                End Try
+                                dialog = Nothing
+                            End If
+                            Dim sigErrMsg = If(loc IsNot Nothing,
+                                loc.Get("update_signature_invalid"),
+                                "Verifica della firma digitale fallita sull'eseguibile di aggiornamento." & vbCrLf & vbCrLf &
+                                "L'installazione Ã¨ stata interrotta per garantire la sicurezza del sistema.")
+                            ShowMessageBox(
+                                sigErrMsg,
+                                If(loc IsNot Nothing, loc.Get("update_integrity_failed_title"), "Errore IntegritÃ  Aggiornamento"),
+                                MessageBoxButton.OK,
+                                MessageBoxImage.Error
+                            )
+                            Return
+                        End If
+                    Else
+                        Log("Authenticode signature not present on update binary (verified via SHA-256).")
+                    End If
+                End If
+
+                ' 5. Hand off to compiled (.NET / WPF) updater process
+                If dialog IsNot Nothing Then
+                    dialog.UpdateStatus(If(loc IsNot Nothing, loc.Get("update_stage_closing"), "Chiusura di HidaChat e preparazione sostituzione file..."), "")
+                End If
+
+                Dim updaterExe = Path.Combine(sourceDir, "HidaChat.exe")
+                If Not File.Exists(updaterExe) Then
+                    Throw New FileNotFoundException("HidaChat.exe not found in extracted update directory.", updaterExe)
+                End If
+
+                ' 6. Persist application state and release resources (settings, tsnetd, and accounts)
+                Dim mainWin As MainWindow = Nothing
+                If Application.Current IsNot Nothing Then
+                    If Application.Current.Dispatcher.CheckAccess() Then
+                        mainWin = TryCast(Application.Current.MainWindow, MainWindow)
+                    Else
+                        Application.Current.Dispatcher.Invoke(Sub()
+                            mainWin = TryCast(Application.Current.MainWindow, MainWindow)
+                        End Sub)
+                    End If
+                End If
+
+                If mainWin IsNot Nothing Then
+                    Try
+                        If Application.Current.Dispatcher.CheckAccess() Then
+                            Await mainWin.ForceExitForUpdateAsync()
+                        Else
+                            Dim op = Application.Current.Dispatcher.InvokeAsync(Async Function()
+                                Await mainWin.ForceExitForUpdateAsync()
+                            End Function)
+                            Await op.Task.Unwrap()
+                        End If
+                    Catch ex As Exception
+                        Throw New IOException("Update cancelled: orderly browser shutdown failed.", ex)
+                    End Try
+                Else
+                    Throw New IOException("Update cancelled: the main window is not available for orderly shutdown.")
+                End If
+
+                ' Double-check tsnetd child process has completely exited before handing off to updater (TASK-0118)
+                Try
+                    Await TsnetManager.Instance.WaitForProcessExitAsync(timeoutMs:=2000)
+                Catch ex As Exception
+                    Log($"TsnetManager exit verification warning: {ex.Message}")
+                End Try
+
+                ' Close caller progress dialog prior to handoff
                 If dialog IsNot Nothing Then
                     Try
                         dialog.Close()
@@ -689,221 +836,108 @@ Public Class UpdateChecker
                     End Try
                     dialog = Nothing
                 End If
-                Dim mismatchMsg = If(loc IsNot Nothing,
-                    loc.Get("update_checksum_mismatch", New Dictionary(Of String, String) From {{"computed", computedSha256}, {"expected", expectedHash}}),
-                    "Verifica di integritÃ  fallita!" & vbCrLf & vbCrLf &
-                    "L'impronta crittografica SHA-256 del file di aggiornamento scaricato non corrisponde a quella attesa:" & vbCrLf & vbCrLf &
-                    $"Hash calcolato: {computedSha256}" & vbCrLf &
-                    $"Hash atteso:    {expectedHash}" & vbCrLf & vbCrLf &
-                    "L'aggiornamento Ã¨ stato interrotto per garantire la sicurezza del sistema.")
+
+                ' Launch the autonomous updater process with session parameters including root temporary directory (TASK-0091, TASK-0092)
+                Dim safeSourceDir = UpdateScriptPolicy.NormalizePathForArgument(sourceDir)
+                Dim safeInstallDir = UpdateScriptPolicy.NormalizePathForArgument(installDir)
+                Dim safeTempDir = UpdateScriptPolicy.NormalizePathForArgument(tempDir)
+                Dim safeTempZipPath = UpdateScriptPolicy.NormalizePathForArgument(tempZipPath)
+                Dim langCode = If(loc?.CurrentLanguage, "en")
+                Dim updaterArgs = $"--apply-update {Environment.ProcessId} ""{safeSourceDir}"" ""{safeInstallDir}"" ""{latestVersion}"" ""{langCode}"" ""{safeTempZipPath}"" ""{safeTempDir}"""
+                Log($"Starting updater process: {updaterExe} {updaterArgs}")
+
+                Try
+                    Process.Start(New ProcessStartInfo With {
+                        .FileName = updaterExe,
+                        .Arguments = updaterArgs,
+                        .UseShellExecute = True
+                    })
+                    updateLaunched = True
+                Catch startEx As Exception
+                    Log($"Failed to launch compiled updater process, falling back to resilient batch script: {startEx.Message}")
+                    Dim fallbackBatchPath = Path.Combine(tempRoot, $"HidaChat_Update_{updateSessionId}.bat")
+                    Dim batchContent = UpdateScriptPolicy.GenerateUpdateBatchScript(
+                        sourceDir:=sourceDir,
+                        installDir:=installDir,
+                        targetExeName:="HidaChat.exe",
+                        latestVersion:=latestVersion,
+                        callerPid:=Environment.ProcessId,
+                        tempDir:=tempDir,
+                        tempZipPath:=tempZipPath,
+                        logFilePath:=Path.Combine(installDir, "data", "updates.log")
+                    )
+                    UpdateScriptPolicy.WriteUpdateBatchFile(fallbackBatchPath, batchContent)
+                    Process.Start(New ProcessStartInfo With {
+                        .FileName = "cmd.exe",
+                        .Arguments = $"/c """"{fallbackBatchPath}""""",
+                        .UseShellExecute = True
+                    })
+                    updateLaunched = True
+                End Try
+
+                ' Preserve the lock file path on disk so the updater process can re-acquire it after caller exit.
+                sessionLock.KeepLockFileOnDispose = True
+
+                ' Browser and user data are saved and closed. Exit only this caller process to allow binary file replacement.
+                Environment.Exit(0)
+
+            Catch ex As Exception
+                Log($"Update execution failed: {ex.Message}")
+                If dialog IsNot Nothing Then
+                    Try
+                        dialog.Close()
+                    Catch
+                    End Try
+                    dialog = Nothing
+                End If
+                Dim installErrMsg = If(loc IsNot Nothing,
+                    loc.Get("update_install_error", New Dictionary(Of String, String) From {{"error", ex.Message}}),
+                    "Errore durante l'installazione dell'aggiornamento: " & ex.Message)
+                Dim installErrTitle = If(loc IsNot Nothing, loc.Get("update_install_error_title"), "Errore Aggiornamento")
                 ShowMessageBox(
-                    mismatchMsg,
-                    If(loc IsNot Nothing, loc.Get("update_integrity_failed_title"), "Errore IntegritÃ  Aggiornamento"),
+                    installErrMsg,
+                    installErrTitle,
                     MessageBoxButton.OK,
                     MessageBoxImage.Error
                 )
-                Return
-            Else
-                Log($"Update integrity verified successfully with SHA-256: {computedSha256}")
-            End If
-
-            ' 4. Estrai l'archivio temporaneo in una cartella di sessione univoca
-            If dialog IsNot Nothing Then
-                dialog.UpdateStatus(If(loc IsNot Nothing, loc.Get("update_stage_extracting"), "Estrazione dei file di aggiornamento..."), "")
-            End If
-
-            If Directory.Exists(tempDir) Then
-                Try
-                    Directory.Delete(tempDir, True)
-                Catch
-                    tempDir = Path.Combine(Path.GetTempPath(), $"HidaChat_Update_{updateSessionId}_{Guid.NewGuid():N}")
-                End Try
-            End If
-            Directory.CreateDirectory(tempDir)
-            ZipFile.ExtractToDirectory(tempZipPath, tempDir, True)
-
-            ' Gestisci eventuale sottocartella singola estratta dallo ZIP
-            Dim sourceDir = tempDir
-            Dim exeInTemp = Directory.GetFiles(tempDir, "HidaChat.exe", SearchOption.AllDirectories)
-            If exeInTemp.Length > 0 Then
-                sourceDir = Path.GetDirectoryName(exeInTemp(0))
-
-                ' 4b. Verifica firma digitale Authenticode se presente sull'eseguibile (Punto 57)
-                Dim auth = VerifyAuthenticodeSignature(exeInTemp(0))
-                If auth.HasSignature Then
-                    Log($"Authenticode signature detected: Valid={auth.IsValid}, Signer={auth.SignerName}")
-                    If Not auth.IsValid Then
-                        Log("Security abort: Authenticode signature is present but INVALID.")
-                        If dialog IsNot Nothing Then
-                            Try
-                                dialog.Close()
-                            Catch
-                            End Try
-                            dialog = Nothing
-                        End If
-                        Dim sigErrMsg = If(loc IsNot Nothing,
-                            loc.Get("update_signature_invalid"),
-                            "Verifica della firma digitale fallita sull'eseguibile di aggiornamento." & vbCrLf & vbCrLf &
-                            "L'installazione Ã¨ stata interrotta per garantire la sicurezza del sistema.")
-                        ShowMessageBox(
-                            sigErrMsg,
-                            If(loc IsNot Nothing, loc.Get("update_integrity_failed_title"), "Errore IntegritÃ  Aggiornamento"),
-                            MessageBoxButton.OK,
-                            MessageBoxImage.Error
-                        )
-                        Return
-                    End If
-                Else
-                    Log("Authenticode signature not present on update binary (verified via SHA-256).")
+            Finally
+                If dialog IsNot Nothing Then
+                    Try
+                        dialog.Close()
+                    Catch
+                    End Try
+                    dialog = Nothing
                 End If
-            End If
-
-            ' 5. Handoff al processo compilato di aggiornamento (.NET / WPF) con eliminazione definitiva di script .bat / .ps1 (TODO #87)
-            If dialog IsNot Nothing Then
-                dialog.UpdateStatus(If(loc IsNot Nothing, loc.Get("update_stage_closing"), "Chiusura di HidaChat e preparazione sostituzione file..."), "")
-            End If
-
-            Dim updaterExe = Path.Combine(sourceDir, "HidaChat.exe")
-            If Not File.Exists(updaterExe) Then
-                Throw New FileNotFoundException("HidaChat.exe non trovato nella cartella dell'aggiornamento estratto.", updaterExe)
-            End If
-
-            ' 6. Salva lo stato dell'applicazione e rilascia le risorse (impostazioni, tsnetd e account)
-            Dim mainWin As MainWindow = Nothing
-            If Application.Current IsNot Nothing Then
-                If Application.Current.Dispatcher.CheckAccess() Then
-                    mainWin = TryCast(Application.Current.MainWindow, MainWindow)
-                Else
-                    Application.Current.Dispatcher.Invoke(Sub()
-                        mainWin = TryCast(Application.Current.MainWindow, MainWindow)
-                    End Sub)
-                End If
-            End If
-
-            If mainWin IsNot Nothing Then
-                Try
-                    If Application.Current.Dispatcher.CheckAccess() Then
-                        Await mainWin.ForceExitForUpdateAsync()
-                    Else
-                        Dim op = Application.Current.Dispatcher.InvokeAsync(Async Function()
-                            Await mainWin.ForceExitForUpdateAsync()
-                        End Function)
-                        Await op.Task.Unwrap()
-                    End If
-                Catch ex As Exception
-                    Throw New IOException("Update cancelled: orderly browser shutdown failed.", ex)
-                End Try
-            Else
-                Throw New IOException("Update cancelled: the main window is not available for orderly shutdown.")
-            End If
-
-            ' Double-check tsnetd child process has completely exited before handing off to updater (TASK-0118)
-            Try
-                Await TsnetManager.Instance.WaitForProcessExitAsync(timeoutMs:=2000)
-            Catch ex As Exception
-                Log($"TsnetManager exit verification warning: {ex.Message}")
-            End Try
-
-            ' Chiudi il dialog del processo chiamante prima del passaggio di consegne
-            If dialog IsNot Nothing Then
-                Try
-                    dialog.Close()
-                Catch
-                End Try
-                dialog = Nothing
-            End If
-
-            ' Launch the autonomous updater process with session parameters including root temporary directory (TASK-0091, TASK-0092)
-            Dim safeSourceDir = UpdateScriptPolicy.NormalizePathForArgument(sourceDir)
-            Dim safeInstallDir = UpdateScriptPolicy.NormalizePathForArgument(installDir)
-            Dim safeTempDir = UpdateScriptPolicy.NormalizePathForArgument(tempDir)
-            Dim safeTempZipPath = UpdateScriptPolicy.NormalizePathForArgument(tempZipPath)
-            Dim langCode = If(loc?.CurrentLanguage, "en")
-            Dim updaterArgs = $"--apply-update {Environment.ProcessId} ""{safeSourceDir}"" ""{safeInstallDir}"" ""{latestVersion}"" ""{langCode}"" ""{safeTempZipPath}"" ""{safeTempDir}"""
-            Log($"Starting updater process: {updaterExe} {updaterArgs}")
-
-            Try
-                Process.Start(New ProcessStartInfo With {
-                    .FileName = updaterExe,
-                    .Arguments = updaterArgs,
-                    .UseShellExecute = True
-                })
-                updateLaunched = True
-            Catch startEx As Exception
-                Log($"Failed to launch compiled updater process, falling back to resilient batch script: {startEx.Message}")
-                Dim fallbackBatchPath = Path.Combine(Path.GetTempPath(), $"HidaChat_Update_{updateSessionId}.bat")
-                Dim batchContent = UpdateScriptPolicy.GenerateUpdateBatchScript(
-                    sourceDir:=sourceDir,
-                    installDir:=installDir,
-                    targetExeName:="HidaChat.exe",
-                    latestVersion:=latestVersion,
-                    callerPid:=Environment.ProcessId,
-                    tempDir:=tempDir,
-                    tempZipPath:=tempZipPath,
-                    logFilePath:=Path.Combine(installDir, "data", "updates.log")
-                )
-                UpdateScriptPolicy.WriteUpdateBatchFile(fallbackBatchPath, batchContent)
-                Process.Start(New ProcessStartInfo With {
-                    .FileName = "cmd.exe",
-                    .Arguments = $"/c """"{fallbackBatchPath}""""",
-                    .UseShellExecute = True
-                })
-                updateLaunched = True
-            End Try
-
-            ' Browser and user data are saved and closed. Exit only this caller process to allow binary file replacement.
-            Environment.Exit(0)
-
-        Catch ex As Exception
-            Log($"Update execution failed: {ex.Message}")
-            If dialog IsNot Nothing Then
-                Try
-                    dialog.Close()
-                Catch
-                End Try
-                dialog = Nothing
-            End If
-            Dim installErrMsg = If(loc IsNot Nothing,
-                loc.Get("update_install_error", New Dictionary(Of String, String) From {{"error", ex.Message}}),
-                "Errore durante l'installazione dell'aggiornamento: " & ex.Message)
-            Dim installErrTitle = If(loc IsNot Nothing, loc.Get("update_install_error_title"), "Errore Aggiornamento")
-            ShowMessageBox(
-                installErrMsg,
-                installErrTitle,
-                MessageBoxButton.OK,
-                MessageBoxImage.Error
-            )
-        Finally
-            If dialog IsNot Nothing Then
-                Try
-                    dialog.Close()
-                Catch
-                End Try
-                dialog = Nothing
-            End If
-            If Application.Current IsNot Nothing Then
-                Try
-                    If Application.Current.Dispatcher.CheckAccess() Then
-                        System.Windows.Input.Mouse.OverrideCursor = Nothing
-                    Else
-                        Application.Current.Dispatcher.Invoke(Sub()
+                If Application.Current IsNot Nothing Then
+                    Try
+                        If Application.Current.Dispatcher.CheckAccess() Then
                             System.Windows.Input.Mouse.OverrideCursor = Nothing
-                        End Sub)
+                        Else
+                            Application.Current.Dispatcher.Invoke(Sub()
+                                System.Windows.Input.Mouse.OverrideCursor = Nothing
+                            End Sub)
+                        End If
+                    Catch
+                    End Try
+                End If
+                If sessionLock IsNot Nothing Then
+                    If updateLaunched Then
+                        sessionLock.KeepLockFileOnDispose = True
                     End If
-                Catch
-                End Try
-            End If
-            If Not updateLaunched Then
-                Try
-                    If File.Exists(tempZipPath) Then File.Delete(tempZipPath)
-                Catch
-                End Try
-                Try
-                    If Directory.Exists(tempDir) Then Directory.Delete(tempDir, True)
-                Catch
-                End Try
-            End If
-        End Try
+                    sessionLock.Dispose()
+                End If
+                If Not updateLaunched Then
+                    Try
+                        If File.Exists(tempZipPath) Then File.Delete(tempZipPath)
+                    Catch
+                    End Try
+                    Try
+                        If Directory.Exists(tempDir) Then Directory.Delete(tempDir, True)
+                    Catch
+                    End Try
+                End If
+            End Try
+        End Using
     End Function
 End Class
 
