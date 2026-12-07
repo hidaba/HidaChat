@@ -888,7 +888,16 @@ Public Class AppLocalizations
         {"bulk_status_interrupted", "Interrupted"},
         {"bulk_title_cancelled", "Sending Cancelled"},
         {"bulk_status_completed", "Completed"},
-        {"bulk_status_failed", "Error during sending: {0}"}
+        {"bulk_status_failed", "Error during sending: {0}"},
+        {"bulk_csv_delimiter_label", "CSV separator:"},
+        {"bulk_csv_delimiter_auto", "Auto-detect"},
+        {"bulk_csv_delimiter_comma", "Comma (,)"},
+        {"bulk_csv_delimiter_semicolon", "Semicolon (;)"},
+        {"bulk_csv_delimiter_tab", "Tab (\t)"},
+        {"bulk_csv_ambiguous_title", "Select CSV Separator"},
+        {"bulk_csv_ambiguous_message", "The CSV separator in '{file}' is ambiguous. Please select which separator should be used to parse the columns:"},
+        {"bulk_csv_candidate_columns", "{cols} columns detected"},
+        {"bulk_csv_preview_label", "Column preview (first row):"}
     }
 
 
@@ -1162,7 +1171,16 @@ Public Class AppLocalizations
         {"bulk_status_interrupted", "Interrotto"},
         {"bulk_title_cancelled", "Invio Interrotto"},
         {"bulk_status_completed", "Completato"},
-        {"bulk_status_failed", "Errore durante l'invio: {0}"}
+        {"bulk_status_failed", "Errore durante l'invio: {0}"},
+        {"bulk_csv_delimiter_label", "Separatore CSV:"},
+        {"bulk_csv_delimiter_auto", "Rileva automaticamente"},
+        {"bulk_csv_delimiter_comma", "Virgola (,)"},
+        {"bulk_csv_delimiter_semicolon", "Punto e virgola (;)"},
+        {"bulk_csv_delimiter_tab", "Tabulazione (\t)"},
+        {"bulk_csv_ambiguous_title", "Seleziona Separatore CSV"},
+        {"bulk_csv_ambiguous_message", "Il separatore CSV nel file '{file}' è ambiguo. Seleziona quale separatore utilizzare per analizzare le colonne:"},
+        {"bulk_csv_candidate_columns", "{cols} colonne rilevate"},
+        {"bulk_csv_preview_label", "Anteprima colonne (prima riga):"}
     }
 
 
@@ -1436,7 +1454,16 @@ Public Class AppLocalizations
         {"bulk_status_interrupted", "Interrompu"},
         {"bulk_title_cancelled", "Envoi Interrompu"},
         {"bulk_status_completed", "TerminÃ©"},
-        {"bulk_status_failed", "Erreur pendant l'envoi : {0}"}
+        {"bulk_status_failed", "Erreur pendant l'envoi : {0}"},
+        {"bulk_csv_delimiter_label", "Séparateur CSV :"},
+        {"bulk_csv_delimiter_auto", "Détection automatique"},
+        {"bulk_csv_delimiter_comma", "Virgule (,)"},
+        {"bulk_csv_delimiter_semicolon", "Point-virgule (;)"},
+        {"bulk_csv_delimiter_tab", "Tabulation (\t)"},
+        {"bulk_csv_ambiguous_title", "Sélectionner le séparateur CSV"},
+        {"bulk_csv_ambiguous_message", "Le séparateur CSV dans '{file}' est ambigu. Veuillez sélectionner le séparateur à utiliser pour analyser les colonnes :"},
+        {"bulk_csv_candidate_columns", "{cols} colonnes détectées"},
+        {"bulk_csv_preview_label", "Aperçu des colonnes (première ligne) :"}
     }
 
 
@@ -1710,7 +1737,16 @@ Public Class AppLocalizations
         {"bulk_status_interrupted", "Interrumpido"},
         {"bulk_title_cancelled", "EnvÃ­o Cancelado"},
         {"bulk_status_completed", "Completado"},
-        {"bulk_status_failed", "Error durante el envÃ­o: {0}"}
+        {"bulk_status_failed", "Error durante el envÃ­o: {0}"},
+        {"bulk_csv_delimiter_label", "Separador CSV:"},
+        {"bulk_csv_delimiter_auto", "Detección automática"},
+        {"bulk_csv_delimiter_comma", "Coma (,)"},
+        {"bulk_csv_delimiter_semicolon", "Punto y coma (;)"},
+        {"bulk_csv_delimiter_tab", "Tabulación (\t)"},
+        {"bulk_csv_ambiguous_title", "Seleccionar separador CSV"},
+        {"bulk_csv_ambiguous_message", "El separador CSV en '{file}' es ambiguo. Selecciona qué separador debe usarse para analizar las columnas:"},
+        {"bulk_csv_candidate_columns", "{cols} columnas detectadas"},
+        {"bulk_csv_preview_label", "Vista previa de columnas (primera fila):"}
     }
 
 
@@ -1984,7 +2020,16 @@ Public Class AppLocalizations
         {"bulk_status_interrupted", "Unterbrochen"},
         {"bulk_title_cancelled", "Versand Abgebrochen"},
         {"bulk_status_completed", "Abgeschlossen"},
-        {"bulk_status_failed", "Fehler beim Senden: {0}"}
+        {"bulk_status_failed", "Fehler beim Senden: {0}"},
+        {"bulk_csv_delimiter_label", "CSV-Trennzeichen:"},
+        {"bulk_csv_delimiter_auto", "Automatisch erkennen"},
+        {"bulk_csv_delimiter_comma", "Komma (,)"},
+        {"bulk_csv_delimiter_semicolon", "Semikolon (;)"},
+        {"bulk_csv_delimiter_tab", "Tabulator (\t)"},
+        {"bulk_csv_ambiguous_title", "CSV-Trennzeichen wählen"},
+        {"bulk_csv_ambiguous_message", "Das CSV-Trennzeichen in '{file}' ist mehrdeutig. Bitte wählen Sie aus, welches Trennzeichen zum Auslesen der Spalten verwendet werden soll:"},
+        {"bulk_csv_candidate_columns", "{cols} Spalten erkannt"},
+        {"bulk_csv_preview_label", "Spaltenvorschau (erste Zeile):"}
     }
 
 

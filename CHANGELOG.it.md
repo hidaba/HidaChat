@@ -5,6 +5,17 @@
 
 ---
 
+## [1.6.4-beta] - 2026-12-07
+
+### Pre-release / Beta — Parser CSV Multilinea RFC 4180, Rilevamento Delimitatori Ambigui e Selezione Esplicita del Separatore
+- **Parsing CSV RFC 4180 ed Estrazione Contatti (`BulkSenderPolicy.vb`, `ExcelContactService.vb` — TASK-0084)**:
+  - **Corretto** il parsing CSV multilinea e la mappatura delle intestazioni consolidando in `BulkSenderPolicy.vb` il parser record RFC 4180 (`ParseCsvRecords`), la rimozione del BOM UTF-8, l'unescape delle virgolette doppie (`""`), la lettura con fallback Windows-1252 (`ReadCsvContent`) e l'estrazione contatti con riconoscimento intestazioni (`ExtractContactsFromCsv`, `ExtractContactsFromRows`), eliminando il codice duplicato in `ExcelContactService.vb`.
+  - **Corretto** il fallback posizionale delle colonne che popolava `LastName` con il testo del messaggio in presenza di intestazioni esplicite (come `Nome,Telefono,Messaggio`).
+- **Analisi Separatori Fuori dalle Virgolette e Selezione Esplicita (`BulkSenderPolicy.vb`, `BulkSenderWindow.xaml`, `BulkSenderWindow.xaml.vb`, `CsvDelimiterDialog.xaml`, `CsvDelimiterDialog.xaml.vb`, `Localization.vb` — TASK-0084)**:
+  - **Migliorato** il rilevamento del delimitatore (`AnalyzeCsvDelimiter`) analizzando `,`, `;` e `\t` esclusivamente fuori dai campi quotati, valutando la coerenza multicolonna tra le righe e segnalando i file ambigui (`IsAmbiguous = True`).
+  - **Aggiunto** il selettore del separatore CSV (`Rileva automaticamente`, `,`, `;`, `\t`) in `BulkSenderWindow` e la finestra modale Fluent `CsvDelimiterDialog` con anteprima in tempo reale delle colonne della prima riga quando viene aperto un CSV ambiguo, localizzata in tutte e 5 le lingue (`en`, `it`, `fr`, `es`, `de`) in `Localization.vb`.
+  - **Aggiunto** test di regressione in `Tests/SessionTests.vb` su messaggi multilinea, virgolette escape, BOM, delimitatori ambigui, selezione esplicita del separatore, mappatura intestazioni e parità multilingua in 5 lingue (1542 asserzioni superate).
+
 ## [1.6.3-beta] - 2026-12-05
 
 ### Pre-release / Beta — Blocco Sicuro Sessioni Updater, Pulizia Attesa e Protezione Concorrenza

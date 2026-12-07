@@ -146,7 +146,33 @@
                                    Foreground="{DynamicResource TextSecondaryBrush}"
                                    FontSize="12"
                                    TextTrimming="CharacterEllipsis"
-                                   Margin="0,0,0,10"/>
+                                   Margin="0,0,0,8"/>
+
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="TxtCsvDelimiterLabel"
+                                       Grid.Column="0"
+                                       Text="CSV separator:"
+                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                       FontSize="12"
+                                       VerticalAlignment="Center"
+                                       Margin="0,0,8,0"/>
+                            <ui:ModernComboBox x:Name="ComboCsvDelimiter"
+                                               Grid.Column="1"
+                                               MinHeight="30"
+                                               Padding="8,4"
+                                               FontSize="12"
+                                               SelectedIndex="0"
+                                               SelectionChanged="ComboCsvDelimiter_SelectionChanged">
+                                <ComboBoxItem x:Name="ComboDelimiterAuto" Content="Auto-detect" Tag="AUTO"/>
+                                <ComboBoxItem x:Name="ComboDelimiterComma" Content="Comma (,)" Tag=","/>
+                                <ComboBoxItem x:Name="ComboDelimiterSemicolon" Content="Semicolon (;)" Tag=";"/>
+                                <ComboBoxItem x:Name="ComboDelimiterTab" Content="Tab (\t)" Tag="TAB"/>
+                            </ui:ModernComboBox>
+                        </Grid>
 
                         <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" Margin="0,0,0,10"/>
 

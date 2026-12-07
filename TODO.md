@@ -29,13 +29,6 @@
 
 ## Bulk Messaging & Translation
 
-- [ ] **TASK-0084** [Medium] CSV parser breaks multiline messages and may pick the wrong separator
-  - **Files**: `ExcelContactService.vb`, approx lines 122–131 and 200–238
-  - **Problem / Need**: The file is read by physical lines, and each line is parsed independently. A quoted field containing a newline is therefore split. Separator autodetection counts commas and semicolons inside quoted text. In isolated tests, a contact with a 2-line message creates an extra row; a comma-separated CSV is parsed as semicolon-delimited when the message contains enough semicolons.
-  - **Fix to Implement**: Use a parser that reads complete records while preserving quote state across lines. Detect separators outside quoted fields and allow explicit user selection when ambiguous (RFC 4180 compliant).
-  - **Acceptance Test**: Multiline messages, escaped quotes, and punctuation must preserve contact count and message content unchanged.
-  - **Priority**: P2 (subsequent phase) | **Impact**: Medium | **Effort**: Low-Medium
-
 - [ ] **TASK-0085** [Medium] Batch translation can misalign translated text to wrong message
   - **Files**: `Localization.vb`, approx lines 364–430, `TranslateBatchAsync()` method
   - **Problem / Need**: Messages are joined with a textual separator `###` and subsequently split on the same separator. There is no verification that the returned count of parts matches the input message count. Mismatched associations are then stored in cache (e.g., message containing `###` shifts indices).

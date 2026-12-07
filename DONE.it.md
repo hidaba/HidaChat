@@ -3,6 +3,16 @@
 [![Italiano](https://img.shields.io/badge/Lingua-Italiano-green.svg)](DONE.it.md)
 [![English](https://img.shields.io/badge/Language-English-blue.svg)](DONE.md)
 
+## 2026-12-07
+
+- [x] **TASK-0084** [Media] Il parser CSV rompe i messaggi multilinea e può scegliere il separatore sbagliato
+  - Risultato:
+    - Consolidato e rafforzato il parsing CSV conforme a RFC 4180 (`ParseCsvRecords`), l'analisi dell'ambiguità del delimitatore (`AnalyzeCsvDelimiter`) e l'estrazione contatti con riconoscimento intestazioni (`ExtractContactsFromCsv`, `ExtractContactsFromRows`) in `BulkSenderPolicy.vb`, eliminando la duplicazione in `ExcelContactService.vb`.
+    - Preservato integralmente il contenuto dei messaggi multilinea tra virgolette su fine riga `\r\n`/`\n`/`\r`, gestito l'unescape delle virgolette doppie (`""`), rimosso il BOM UTF-8, ignorati gli spazi esterni alle virgolette, aggiunto fallback di codifica Windows-1252 in `ExcelContactService.ReadCsvContent` e corretto il fallback posizionale che copiava `Messaggio` in `LastName` in presenza di intestazioni esplicite.
+    - Implementata l'analisi dei delimitatori fuori dalle virgolette con punteggio di coerenza multicolonna e rilevamento ambiguità (`IsAmbiguous`), aggiungendo la selezione esplicita del separatore (`Auto-detect`, `,`, `;`, `\t`) in `BulkSenderWindow` e la finestra modale Fluent `CsvDelimiterDialog` (`CsvDelimiterDialog.xaml/.vb`) con anteprima colonne in tempo reale in caso di CSV ambiguo.
+    - Aggiunte 9 nuove chiavi di localizzazione `bulk_csv_*` in tutte e 5 le lingue (`en`, `it`, `fr`, `es`, `de`) in `Localization.vb` ed estesa la suite `Tests/SessionTests.vb` con test su messaggi multilinea, virgolette escape, BOM, ambiguità, scelta esplicita del separatore, mappatura intestazioni e parità multilingua in 5 lingue.
+  - Verifica: Superati `dotnet build WhatsAppVB\HidaChat.vbproj --nologo` (0 avvisi, 0 errori), `Tests/HidaChat.SessionTests.vbproj` (1542 asserzioni di regressione superate), `Test-UiLayouts.ps1` (13/13 finestre), `Find-HardcodedUiIssues.ps1`, `Test-UiDependencies.ps1` e smoke test live WPF + `ExcelContactService`.
+
 ## 2026-12-05
 
 - [x] **TASK-0086** [Media] La pulizia dell’updater può cancellare una sessione di aggiornamento ancora attiva

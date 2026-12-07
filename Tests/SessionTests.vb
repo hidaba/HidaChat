@@ -1409,6 +1409,65 @@ Module SessionTests
         Check(parsedRecords(1)(2).Contains("Riga 1") AndAlso parsedRecords(1)(2).Contains("Riga 2") AndAlso parsedRecords(1)(2).Contains("""virgolette doppie"""), "ParseCsvRecords preserves multiline message and unescapes quotes")
         Check(parsedRecords(2)(0) = "Luigi", "ParseCsvRecords extracts Luigi without offset")
 
+        ' Additional TASK-0084 tests: structural consistency, ambiguity detection, explicit delimiter override, BOM, and contact extraction
+        Dim commaWithUnquotedSemicolons = "Name,Phone,Message" & vbCrLf &
+            "Mario,+391234567,Hello; welcome; friend; today" & vbCrLf &
+            "Luigi,+397654321,Hi; bye; ok"
+        Dim unquotedSemiAnalysis = BulkSenderPolicy.AnalyzeCsvDelimiter(commaWithUnquotedSemicolons)
+        Check(unquotedSemiAnalysis.DetectedDelimiter = ","c, "AnalyzeCsvDelimiter selects comma when comma forms a clean 3-col table and unquoted semicolons are jagged")
+        Check(Not unquotedSemiAnalysis.IsAmbiguous, "AnalyzeCsvDelimiter marks clean comma table with jagged semicolons as unambiguous")
+
+        Dim ambiguousCsv = "A,B;C" & vbCrLf &
+            "1,2;3" & vbCrLf &
+            "4,5;6"
+        Dim ambiguousAnalysis = BulkSenderPolicy.AnalyzeCsvDelimiter(ambiguousCsv)
+        Check(ambiguousAnalysis.IsAmbiguous, "AnalyzeCsvDelimiter flags ambiguous CSV when both comma and semicolon form clean rectangular tables")
+        Check(ambiguousAnalysis.Candidates.Count = 2, "AnalyzeCsvDelimiter returns both comma and semicolon candidates")
+
+        Dim jaggedAmbiguousCsv = "Name,Phone,Message" & vbCrLf &
+            "Mario;+391234567;Hello"
+        Dim jaggedAnalysis = BulkSenderPolicy.AnalyzeCsvDelimiter(jaggedAmbiguousCsv)
+        Check(jaggedAnalysis.IsAmbiguous, "AnalyzeCsvDelimiter flags jagged mixed-delimiter CSV as ambiguous")
+
+        Dim overrideSourceCsv = "Telefono,Nome;Sede,Testo" & vbCrLf &
+            "+39111222,Mario;Acme,Ciao"
+        Dim contactsComma = BulkSenderPolicy.ExtractContactsFromCsv(overrideSourceCsv, ","c)
+        Check(contactsComma.Count = 1 AndAlso contactsComma(0).FirstName = "Mario;Acme" AndAlso contactsComma(0).CustomText = "Ciao", "Explicit comma delimiter keeps semicolon inside field")
+        Dim contactsSemi = BulkSenderPolicy.ExtractContactsFromCsv(overrideSourceCsv, ";"c)
+        Check(contactsSemi.Count = 1 AndAlso contactsSemi(0).Phone = "+39111222,Mario" AndAlso contactsSemi(0).CustomText = "Acme,Ciao", "Explicit semicolon delimiter overrides comma detection")
+
+        Dim bomMultilineCsv = ChrW(&HFEFF) & "Nome,Telefono,Messaggio" & vbCrLf &
+            """Mario"",""+39 123 4567"",""Linea 1" & vbCrLf & "Linea 2; con punto e virgola e """"virgolette"""".""" & vbCrLf &
+            """Anna"",""+39 987 6543"",""Messaggio finale"""
+        Dim extractedContacts = BulkSenderPolicy.ExtractContactsFromCsv(bomMultilineCsv)
+        Check(extractedContacts.Count = 2, "ExtractContactsFromCsv preserves exact contact count (2) with BOM and multiline messages")
+        Check(extractedContacts(0).FirstName = "Mario", "ExtractContactsFromCsv handles BOM-prefixed header 'Nome'")
+        Check(extractedContacts(0).Phone = "+391234567", "ExtractContactsFromCsv cleans phone number")
+        Check(extractedContacts(0).LastName = String.Empty, "ExtractContactsFromCsv does not leak 3rd column Messaggio into LastName when explicit headers exist")
+        Check(extractedContacts(0).CustomText = "Linea 1" & vbCrLf & "Linea 2; con punto e virgola e ""virgolette"".", "ExtractContactsFromCsv preserves exact multiline message content and unescapes quotes")
+        Check(extractedContacts(1).FirstName = "Anna" AndAlso extractedContacts(1).CustomText = "Messaggio finale", "ExtractContactsFromCsv preserves subsequent contact after multiline field")
+
+        Dim bulkCsvKeys = {
+            "bulk_csv_delimiter_label",
+            "bulk_csv_delimiter_auto",
+            "bulk_csv_delimiter_comma",
+            "bulk_csv_delimiter_semicolon",
+            "bulk_csv_delimiter_tab",
+            "bulk_csv_ambiguous_title",
+            "bulk_csv_ambiguous_message",
+            "bulk_csv_candidate_columns",
+            "bulk_csv_preview_label"
+        }
+        For Each lang In {"en", "it", "fr", "es", "de"}
+            Dim locObj = AppLocalizations.CreateForLanguage(lang)
+            For Each key In bulkCsvKeys
+                Dim val = locObj.Get(key)
+                Check(Not String.IsNullOrWhiteSpace(val) AndAlso val <> key, $"TASK-0084 key '{key}' localized in '{lang}'")
+            Next
+            Check(locObj.Get("bulk_csv_ambiguous_message").Contains("{file}"), $"bulk_csv_ambiguous_message preserves {{file}} placeholder in '{lang}'")
+            Check(locObj.Get("bulk_csv_candidate_columns").Contains("{cols}"), $"bulk_csv_candidate_columns preserves {{cols}} placeholder in '{lang}'")
+        Next
+
         ' Test TODO #85: Batch translation separator collision check
         Dim testTextsWithSep As New List(Of String) From {
             "Item with separator ### test",

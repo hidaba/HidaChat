@@ -5,6 +5,17 @@
 
 ---
 
+## [1.6.4-beta] - 2026-12-07
+
+### Pre-release / Beta — RFC 4180 Multiline CSV Parser, Ambiguous Delimiter Detection & Explicit Separator Selection
+- **RFC 4180 CSV Parsing & Contact Extraction (`BulkSenderPolicy.vb`, `ExcelContactService.vb` — TASK-0084)**:
+  - **Fixed** multiline CSV parsing and header mapping by consolidating RFC 4180 record parsing (`ParseCsvRecords`), UTF-8 BOM stripping, doubled-quote unescaping (`""`), Windows-1252 fallback reading (`ReadCsvContent`), and header-aware contact extraction (`ExtractContactsFromCsv`, `ExtractContactsFromRows`) in `BulkSenderPolicy.vb` without duplicating logic in `ExcelContactService.vb`.
+  - **Fixed** positional column fallback overwriting `LastName` with message text when explicit headers (such as `Nome,Telefono,Messaggio`) are present.
+- **Unquoted Separator Analysis & Explicit User Selection (`BulkSenderPolicy.vb`, `BulkSenderWindow.xaml`, `BulkSenderWindow.xaml.vb`, `CsvDelimiterDialog.xaml`, `CsvDelimiterDialog.xaml.vb`, `Localization.vb` — TASK-0084)**:
+  - **Improved** delimiter detection (`AnalyzeCsvDelimiter`) to inspect `,`, `;`, and `\t` strictly outside quoted fields, score multi-column row consistency, and flag ambiguous files (`IsAmbiguous = True`).
+  - **Added** a CSV separator selector (`Auto-detect`, `,`, `;`, `\t`) in `BulkSenderWindow` and a themed Fluent `CsvDelimiterDialog` with live first-row column preview whenever an ambiguous CSV is opened, localized across all 5 languages (`en`, `it`, `fr`, `es`, `de`) in `Localization.vb`.
+  - **Added** regression tests in `Tests/SessionTests.vb` covering multiline messages, escaped quotes, BOM, ambiguous delimiters, explicit separator override, header mapping, and 5-language localization parity (1542 passing assertions).
+
 ## [1.6.3-beta] - 2026-12-05
 
 ### Pre-release / Beta — Safe Updater Session Locking, Awaited Cleanup & Concurrency Protection

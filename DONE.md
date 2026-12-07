@@ -3,6 +3,16 @@
 [![English](https://img.shields.io/badge/Language-English-blue.svg)](DONE.md)
 [![Italiano](https://img.shields.io/badge/Lingua-Italiano-green.svg)](DONE.it.md)
 
+## 2026-12-07
+
+- [x] **TASK-0084** [Medium] CSV parser breaks multiline messages and may pick the wrong separator
+  - Result:
+    - Consolidated and hardened RFC 4180 CSV parsing (`ParseCsvRecords`), delimiter ambiguity analysis (`AnalyzeCsvDelimiter`), and header-aware contact extraction (`ExtractContactsFromCsv`, `ExtractContactsFromRows`) in `BulkSenderPolicy.vb`, eliminating duplicate logic in `ExcelContactService.vb`.
+    - Preserved exact multiline quoted message content across line endings (`\r\n`, `\n`, `\r`), unescaped doubled quotes (`""`), stripped UTF-8 BOM, ignored unquoted whitespace outside quoted fields, added Windows-1252 encoding fallback in `ExcelContactService.ReadCsvContent`, and fixed positional column fallback leaking `Messaggio` into `LastName` when explicit headers are present.
+    - Implemented unquoted delimiter analysis with multi-column consistency scoring and ambiguity detection (`IsAmbiguous`), adding explicit user separator selection (`Auto-detect`, `,`, `;`, `\t`) in `BulkSenderWindow` and a Fluent `CsvDelimiterDialog` (`CsvDelimiterDialog.xaml/.vb`) with live column preview when an ambiguous CSV is opened.
+    - Added 9 new `bulk_csv_*` localization keys across all 5 languages (`en`, `it`, `fr`, `es`, `de`) in `Localization.vb` and expanded `Tests/SessionTests.vb` with multiline, escaped-quote, BOM, ambiguity, explicit override, header-mapping, and 5-language parity assertions.
+  - Verification: Passed `dotnet build WhatsAppVB\HidaChat.vbproj --nologo` (0 warnings, 0 errors), `Tests/HidaChat.SessionTests.vbproj` (1542 passing regression assertions), `Test-UiLayouts.ps1` (13/13 windows), `Find-HardcodedUiIssues.ps1`, `Test-UiDependencies.ps1`, and live WPF + `ExcelContactService` smoke test.
+
 ## 2026-12-05
 
 - [x] **TASK-0086** [Medium] Updater cleanup can delete an active update session

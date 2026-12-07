@@ -22,6 +22,8 @@ Public Class BulkSenderWindow
     Private ReadOnly _platform As String
     Private _contactsView As ICollectionView
     Private _searchFilter As String = String.Empty
+    Private _loadedFilePath As String = String.Empty
+    Private _suppressDelimiterReload As Boolean = False
     Private _isCancellingAndClosing As Boolean = False
 
     ''' <summary>
@@ -46,6 +48,7 @@ Public Class BulkSenderWindow
         If Not DesignerProperties.GetIsInDesignMode(Me) Then
             ThemeManager.Instance.RegisterWindow(Me)
             SyncThemeFromSettings()
+            ApplyCsvDelimiterLocalization()
         End If
 
         ApplyPlatformVisuals()
@@ -129,6 +132,65 @@ Public Class BulkSenderWindow
         End If
     End Sub
 
+    Private Sub ApplyCsvDelimiterLocalization()
+        _suppressDelimiterReload = True
+        Try
+            TxtCsvDelimiterLabel.Text = AppLocalizations.GetText("bulk_csv_delimiter_label", "CSV separator:")
+            ComboDelimiterAuto.Content = AppLocalizations.GetText("bulk_csv_delimiter_auto", "Auto-detect")
+            ComboDelimiterComma.Content = AppLocalizations.GetText("bulk_csv_delimiter_comma", "Comma (,)")
+            ComboDelimiterSemicolon.Content = AppLocalizations.GetText("bulk_csv_delimiter_semicolon", "Semicolon (;)")
+            ComboDelimiterTab.Content = AppLocalizations.GetText("bulk_csv_delimiter_tab", "Tab (\t)")
+        Finally
+            _suppressDelimiterReload = False
+        End Try
+    End Sub
+
+    Private Function GetSelectedCsvDelimiter() As Char?
+        Dim selected = TryCast(ComboCsvDelimiter?.SelectedItem, ComboBoxItem)
+        Dim tagVal = If(selected?.Tag?.ToString(), "AUTO")
+        Select Case tagVal
+            Case ","
+                Return ","c
+            Case ";"
+                Return ";"c
+            Case "TAB"
+                Return ControlChars.Tab
+            Case Else
+                Return Nothing
+        End Select
+    End Function
+
+    Private Sub SelectCsvDelimiterItem(delimiter As Char?)
+        _suppressDelimiterReload = True
+        Try
+            If Not delimiter.HasValue Then
+                ComboCsvDelimiter.SelectedItem = ComboDelimiterAuto
+            Else
+                Select Case delimiter.Value
+                    Case ","c
+                        ComboCsvDelimiter.SelectedItem = ComboDelimiterComma
+                    Case ";"c
+                        ComboCsvDelimiter.SelectedItem = ComboDelimiterSemicolon
+                    Case ControlChars.Tab
+                        ComboCsvDelimiter.SelectedItem = ComboDelimiterTab
+                    Case Else
+                        ComboCsvDelimiter.SelectedItem = ComboDelimiterAuto
+                End Select
+            End If
+        Finally
+            _suppressDelimiterReload = False
+        End Try
+    End Sub
+
+    Private Sub ComboCsvDelimiter_SelectionChanged(sender As Object, e As SelectionChangedEventArgs)
+        If _suppressDelimiterReload OrElse Not Me.IsLoaded OrElse String.IsNullOrWhiteSpace(_loadedFilePath) Then Return
+        Dim ext = Path.GetExtension(_loadedFilePath).ToLowerInvariant()
+        If ext <> ".csv" AndAlso ext <> ".txt" Then Return
+        If _engine.IsRunning OrElse _engine.IsStopping Then Return
+
+        LoadContactsFromPath(_loadedFilePath, promptIfAmbiguous:=False)
+    End Sub
+
     ''' <summary>
     ''' Selects and loads an Excel (.xlsx, .xls) or CSV file.
     ''' </summary>
@@ -141,42 +203,74 @@ Public Class BulkSenderWindow
             }
 
             If ofd.ShowDialog() = True Then
-                Dim loaded = ExcelContactService.LoadContactsFromFile(ofd.FileName)
-                If loaded.Count = 0 Then
-                    DialogManager.ShowWarning(
-                        Me,
-                        "File Vuoto o Non Valido",
-                        "Nessun contatto valido trovato nel file selezionato." & vbCrLf &
-                        "Verifica che il file contenga colonne con numeri di telefono o username."
-                    )
-                    Return
+                LoadContactsFromPath(ofd.FileName, promptIfAmbiguous:=True)
+            End If
+        Catch ex As Exception
+            DialogManager.ShowError(
+                Me,
+                "Errore Lettura File",
+                $"Errore durante la lettura del file: {ex.Message}"
+            )
+        End Try
+    End Sub
+
+    Private Sub LoadContactsFromPath(filePath As String, promptIfAmbiguous As Boolean)
+        Try
+            Dim ext = Path.GetExtension(filePath).ToLowerInvariant()
+            Dim isCsv = (ext = ".csv" OrElse ext = ".txt")
+            Dim explicitDelimiter As Char? = If(isCsv, GetSelectedCsvDelimiter(), Nothing)
+
+            If isCsv AndAlso Not explicitDelimiter.HasValue Then
+                Dim analysis = ExcelContactService.AnalyzeCsvDelimiter(filePath)
+                If analysis.IsAmbiguous AndAlso promptIfAmbiguous Then
+                    Dim csvText = ExcelContactService.ReadCsvContent(filePath)
+                    Dim dlg As New CsvDelimiterDialog(Path.GetFileName(filePath), csvText, analysis) With {
+                        .Owner = Me
+                    }
+                    If dlg.ShowDialog() <> True Then
+                        Return
+                    End If
+                    explicitDelimiter = dlg.SelectedDelimiter
+                    SelectCsvDelimiterItem(explicitDelimiter)
                 End If
+            End If
 
-                TxtFileName.Text = Path.GetFileName(ofd.FileName)
-                TxtFileName.ToolTip = ofd.FileName
+            Dim loaded = ExcelContactService.LoadContactsFromFile(filePath, explicitDelimiter)
+            If loaded.Count = 0 Then
+                DialogManager.ShowWarning(
+                    Me,
+                    "File Vuoto o Non Valido",
+                    "Nessun contatto valido trovato nel file selezionato." & vbCrLf &
+                    "Verifica che il file contenga colonne con numeri di telefono o username."
+                )
+                Return
+            End If
 
-                Dim hasCustomText = loaded.Any(Function(c) Not String.IsNullOrWhiteSpace(c.CustomText))
-                If hasCustomText Then
-                    TxtTemplate.Text = "{Testo}"
-                ElseIf String.IsNullOrWhiteSpace(TxtTemplate.Text) OrElse TxtTemplate.Text = "{Testo}" Then
-                    TxtTemplate.Text = "Gentile {Nome} {Cognome}, le inviamo questa comunicazione da {Azienda}."
-                End If
+            _loadedFilePath = filePath
+            TxtFileName.Text = Path.GetFileName(filePath)
+            TxtFileName.ToolTip = filePath
 
-                _contacts.Clear()
-                Dim tmpl = TxtTemplate.Text
-                For Each item In loaded
-                    item.PreviewMessage = item.GenerateMessage(tmpl)
-                    _contacts.Add(item)
-                Next
+            Dim hasCustomText = loaded.Any(Function(c) Not String.IsNullOrWhiteSpace(c.CustomText))
+            If hasCustomText Then
+                TxtTemplate.Text = "{Testo}"
+            ElseIf String.IsNullOrWhiteSpace(TxtTemplate.Text) OrElse TxtTemplate.Text = "{Testo}" Then
+                TxtTemplate.Text = "Gentile {Nome} {Cognome}, le inviamo questa comunicazione da {Azienda}."
+            End If
 
-                UpdateCounts()
-                UpdateEmptyState()
-                TxtStatus.Text = $"Caricati {loaded.Count} contatti con successo. Pronto per l'invio."
-                ProgressBarSending.Value = 0
+            _contacts.Clear()
+            Dim tmpl = TxtTemplate.Text
+            For Each item In loaded
+                item.PreviewMessage = item.GenerateMessage(tmpl)
+                _contacts.Add(item)
+            Next
 
-                If _contacts.Count > 0 Then
-                    GridContacts.SelectedIndex = 0
-                End If
+            UpdateCounts()
+            UpdateEmptyState()
+            TxtStatus.Text = $"Caricati {loaded.Count} contatti con successo. Pronto per l'invio."
+            ProgressBarSending.Value = 0
+
+            If _contacts.Count > 0 Then
+                GridContacts.SelectedIndex = 0
             End If
         Catch ex As Exception
             DialogManager.ShowError(
@@ -427,6 +521,7 @@ Public Class BulkSenderWindow
     Private Sub SetUiRunningState(isRunning As Boolean)
         BtnStart.IsEnabled = Not isRunning
         BtnLoadFile.IsEnabled = Not isRunning
+        ComboCsvDelimiter.IsEnabled = Not isRunning
         TxtTemplate.IsEnabled = Not isRunning
         TxtMinDelay.IsEnabled = Not isRunning
         TxtMaxDelay.IsEnabled = Not isRunning
@@ -439,6 +534,7 @@ Public Class BulkSenderWindow
     Private Sub SetUiStoppingState()
         BtnStart.IsEnabled = False
         BtnLoadFile.IsEnabled = False
+        ComboCsvDelimiter.IsEnabled = False
         TxtTemplate.IsEnabled = False
         TxtMinDelay.IsEnabled = False
         TxtMaxDelay.IsEnabled = False

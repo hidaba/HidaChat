@@ -1,0 +1,157 @@
+<Window x:Class="CsvDelimiterDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:ui="clr-namespace:HidaChat.UI.Controls"
+        mc:Ignorable="d"
+        Title="Select CSV Separator"
+        Width="480"
+        MinWidth="440"
+        MaxWidth="560"
+        SizeToContent="Height"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        Background="{DynamicResource SurfaceBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}"
+        FontFamily="Segoe UI">
+
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/HidaChat;component/UI/Themes/FluentDark.xaml"/>
+                <ResourceDictionary Source="/HidaChat;component/UI/Themes/ModernControls.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </Window.Resources>
+
+    <Border Background="{DynamicResource SurfaceBrush}"
+            BorderBrush="{DynamicResource BorderSubtleBrush}"
+            BorderThickness="1"
+            Padding="24">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <!-- Header with semantic warning icon -->
+            <Grid Grid.Row="0" Margin="0,0,0,12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Border Grid.Column="0"
+                        Width="36"
+                        Height="36"
+                        CornerRadius="8"
+                        Margin="0,0,12,0"
+                        Background="{DynamicResource WarningSubtleBrush}"
+                        VerticalAlignment="Top">
+                    <Path x:Name="IconPath"
+                          Width="18"
+                          Height="18"
+                          Stretch="Uniform"
+                          Fill="{DynamicResource WarningBrush}"
+                          HorizontalAlignment="Center"
+                          VerticalAlignment="Center"/>
+                </Border>
+                <TextBlock x:Name="TxtTitle"
+                           Grid.Column="1"
+                           Text="Select CSV Separator"
+                           FontSize="17"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextPrimaryBrush}"
+                           TextWrapping="Wrap"
+                           VerticalAlignment="Center"/>
+            </Grid>
+
+            <!-- Description -->
+            <TextBlock x:Name="TxtMessage"
+                       Grid.Row="1"
+                       Text="The CSV separator in this file is ambiguous. Please select which separator should be used to parse the columns:"
+                       FontSize="13.5"
+                       LineHeight="19"
+                       Foreground="{DynamicResource TextSecondaryBrush}"
+                       TextWrapping="Wrap"
+                       Margin="48,0,0,14"/>
+
+            <!-- Separator selector -->
+            <StackPanel Grid.Row="2" Margin="48,0,0,12">
+                <TextBlock x:Name="TxtDelimiterLabel"
+                           Text="CSV separator:"
+                           FontSize="12.5"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextSecondaryBrush}"
+                           Margin="0,0,0,6"/>
+                <ui:ModernComboBox x:Name="ComboDelimiter"
+                                   SelectionChanged="ComboDelimiter_SelectionChanged">
+                    <ComboBoxItem x:Name="ItemComma" Content="Comma (,)" Tag=","/>
+                    <ComboBoxItem x:Name="ItemSemicolon" Content="Semicolon (;)" Tag=";"/>
+                    <ComboBoxItem x:Name="ItemTab" Content="Tab (\t)" Tag="TAB"/>
+                </ui:ModernComboBox>
+            </StackPanel>
+
+            <!-- Column preview -->
+            <Border Grid.Row="3"
+                    Margin="48,0,0,20"
+                    Padding="12,10"
+                    CornerRadius="6"
+                    Background="{DynamicResource AppBackgroundBrush}"
+                    BorderBrush="{DynamicResource BorderSubtleBrush}"
+                    BorderThickness="1">
+                <StackPanel>
+                    <Grid Margin="0,0,0,4">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="TxtPreviewLabel"
+                                   Grid.Column="0"
+                                   Text="Column preview (first row):"
+                                   FontSize="11.5"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextSecondaryBrush}"/>
+                        <TextBlock x:Name="TxtColumnsCount"
+                                   Grid.Column="1"
+                                   Text="0 columns detected"
+                                   FontSize="11.5"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource AccentBrush}"/>
+                    </Grid>
+                    <TextBlock x:Name="TxtPreviewValues"
+                               Text=""
+                               FontSize="12"
+                               Foreground="{DynamicResource TextPrimaryBrush}"
+                               TextWrapping="Wrap"
+                               MaxHeight="60"/>
+                </StackPanel>
+            </Border>
+
+            <!-- Action buttons -->
+            <StackPanel Grid.Row="4"
+                        Orientation="Horizontal"
+                        HorizontalAlignment="Right">
+                <ui:ModernButton x:Name="BtnCancel"
+                                 Content="Cancel"
+                                 Variant="Secondary"
+                                 IsCancel="True"
+                                 MinWidth="96"
+                                 Margin="0,0,8,0"
+                                 Click="BtnCancel_Click"/>
+                <ui:ModernButton x:Name="BtnConfirm"
+                                 Content="OK"
+                                 Variant="Primary"
+                                 IsDefault="True"
+                                 MinWidth="104"
+                                 Click="BtnConfirm_Click"/>
+            </StackPanel>
+        </Grid>
+    </Border>
+</Window>
