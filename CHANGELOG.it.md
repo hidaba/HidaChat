@@ -5,6 +5,15 @@
 
 ---
 
+## [1.6.5-beta] - 2026-12-08
+
+### Pre-release / Beta — Verifica SHA-256 OTA Fail-Closed, Supporto File Multipli e Controllo Integrità
+- **Verifica SHA-256 OTA e Selezione Asset (`UpdateIntegrityPolicy.vb`, `UpdateChecker.vb`, `Constants.vb`, `Tests/HidaChat.SessionTests.vbproj`, `Tests/SessionTests.vb` — TASK-0093)**:
+  - **Aggiunto** `UpdateIntegrityPolicy.vb` (`IntegrityCheckStatus`, `IntegrityVerificationResult`, `ReleaseAssetSelection` e `UpdateIntegrityPolicy`) per centralizzare l'estrazione rigorosa Fail-Closed dei checksum SHA-256, la selezione degli asset di release, la risoluzione dei file checksum e la verifica dell'impronta crittografica.
+  - **Corretto** `ExtractSha256FromText` per gestire correttamente i formati `nomefile: hash`, `hash *./nomefile`, `SHA256 (./nomefile) = hash` e i file `SHA256SUMS` con più asset, rimuovendo prefissi `*`, `./`, `.\`, virgolette e backtick, evitando collisioni di prefissi/suffissi (come `.zip.sig`), scartando commit SHA, metadati o hash di altri file e accettando un hash non associato a nome file solo quando è singolo e inequivocabile.
+  - **Sicurezza**: Applicata la policy rigorosa Fail-Closed in `UpdateChecker.vb` (`ParseRelease`, `PerformUpdateFromGitHubAsync`) dando priorità agli asset `<zipName>.sha256` esatti e ai manifest (`SHA256SUMS`) tramite `SelectReleaseAssets`, risolvendo gli asset allegati prima delle note di release (`ResolveExpectedSha256Async`), verificando gli archivi scaricati tramite `VerifyFileSha256Async`, ripristinando il cursore di attesa prima delle finestre di errore e bloccando qualsiasi installazione priva di checksum valido corrispondente.
+  - **Aggiunto** test unitari e di accettazione in `Tests/SessionTests.vb` per `SHA256SUMS` multi-asset, prefissi `./` e `*`, formato `nomefile: hash`, rifiuto commit SHA, blocco Fail-Closed su checksum assente, rilevamento di archivio alterato e parità di localizzazione in 5 lingue (1576 asserzioni superate).
+
 ## [1.6.4-beta] - 2026-12-07
 
 ### Pre-release / Beta — Parser CSV Multilinea RFC 4180, Rilevamento Delimitatori Ambigui e Selezione Esplicita del Separatore

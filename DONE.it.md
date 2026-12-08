@@ -3,6 +3,16 @@
 [![Italiano](https://img.shields.io/badge/Lingua-Italiano-green.svg)](DONE.it.md)
 [![English](https://img.shields.io/badge/Language-English-blue.svg)](DONE.md)
 
+## 2026-12-08
+
+- [x] **TASK-0093** [Media] Verifica SHA-256: falsi mismatch con file multipli, formato nome: hash e fail-open se manca il checksum
+  - Risultato:
+    - Aggiunto `UpdateIntegrityPolicy.vb` (`IntegrityCheckStatus`, `IntegrityVerificationResult`, `ReleaseAssetSelection` e modulo `UpdateIntegrityPolicy`) per centralizzare l'estrazione rigorosa Fail-Closed del checksum SHA-256 OTA, la selezione degli asset di release, la risoluzione del checksum e la verifica dell'impronta crittografica.
+    - Irrobustito `ExtractSha256FromText` con parsing riga per riga dei formati standard (`hash nomefile`, `hash *nomefile`, `nomefile: hash`, `SHA256 (nomefile) = hash` e tabelle Markdown), rimuovendo prefissi `*`, `./`, `.\`, virgolette e backtick, confrontando i nomi file esatti senza collisioni su prefissi/suffissi (es. `.zip.sig`), scartando commit SHA, metadati e hash associati ad altri file e accettando un hash non associato a nome file solo quando è singolo, univoco e privo di ambiguità.
+    - Aggiornato `UpdateChecker.vb` (`ParseRelease`, `ExtractSha256FromText` e `PerformUpdateFromGitHubAsync`) per dare priorità agli asset `<zipName>.sha256` e ai manifest (`SHA256SUMS`) tramite `SelectReleaseAssets`, risolvere gli asset di checksum prima delle note di release tramite `ResolveExpectedSha256Async`, verificare i pacchetti scaricati con `VerifyFileSha256Async`, ripristinare il cursore di attesa prima del dialogo `update_missing_checksum` e interrompere sempre l'installazione (Fail-Closed) in caso di checksum mancante o non corrispondente.
+    - Collegato `UpdateIntegrityPolicy.vb` in `Tests/HidaChat.SessionTests.vbproj` e aggiunti i test di regressione e accettazione in `Tests/SessionTests.vb` per `SHA256SUMS` multi-asset, prefissi `./` e `*`, formato `nomefile: hash`, rifiuto commit SHA, blocco Fail-Closed su checksum assente, rilevamento mismatch su file alterato e parità di localizzazione in 5 lingue.
+  - Verifica: Superati `dotnet build WhatsAppVB\HidaChat.vbproj --nologo` (0 avvisi, 0 errori) e `Tests/HidaChat.SessionTests.vbproj` (1576 asserzioni di regressione superate).
+
 ## 2026-12-07
 
 - [x] **TASK-0084** [Media] Il parser CSV rompe i messaggi multilinea e può scegliere il separatore sbagliato

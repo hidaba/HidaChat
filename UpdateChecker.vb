@@ -310,58 +310,31 @@ Public Class UpdateChecker
         Public Property DownloadUrl As String = String.Empty
         Public Property ZipFileName As String = String.Empty
         Public Property Sha256Url As String = String.Empty
+        Public Property ChecksumAssetUrls As New List(Of String)()
         Public Property ExpectedSha256 As String = String.Empty
         Public Property Notes As String = String.Empty
     End Class
 
     ''' <summary>
-    ''' Estrae un hash SHA-256 valido (64 caratteri esadecimali) associato al file specificato o da un pattern etichettato.
-    ''' Non accetta stringhe esadecimali isolate prive di contesto per prevenire falsi positivi (Fail-Closed).
+    ''' Extracts a valid SHA-256 hash (64 hex characters) paired with the target filename
+    ''' or present as a single unambiguous checksum hash (Fail-Closed).
     ''' </summary>
-    Private Shared Function ExtractSha256FromText(text As String, Optional filename As String = Nothing) As String
-        If String.IsNullOrWhiteSpace(text) Then Return String.Empty
-
-        ' 1. Se c'è un nome file da cercare (es. formato standard sha256sum: "<hash>  <filename>" o "<hash> *<filename>")
-        If Not String.IsNullOrWhiteSpace(filename) Then
-            Dim escapedName = Regex.Escape(Path.GetFileName(filename))
-            Dim matchFile = Regex.Match(text, "([a-fA-F0-9]{64})\s+[\*]?" & escapedName & "\b", RegexOptions.IgnoreCase)
-            If matchFile.Success Then
-                Return matchFile.Groups(1).Value.ToLowerInvariant()
-            End If
-
-            ' 1b. Formato inverso o etichettato con nome file: "<filename>[:=] <hash>"
-            Dim matchFileRev = Regex.Match(text, escapedName & "\s*[:=\-]\s*([a-fA-F0-9]{64})\b", RegexOptions.IgnoreCase)
-            If matchFileRev.Success Then
-                Return matchFileRev.Groups(1).Value.ToLowerInvariant()
-            End If
-        End If
-
-        ' 2. Cerca pattern espliciti etichettati tipo "SHA256: <hash>", "SHA-256: <hash>" o "checksum: <hash>"
-        Dim matchLabeled = Regex.Match(text, "(?:SHA-?256|checksum)\s*[:=]\s*([a-fA-F0-9]{64})\b", RegexOptions.IgnoreCase)
-        If matchLabeled.Success Then
-            Return matchLabeled.Groups(1).Value.ToLowerInvariant()
-        End If
-
-        ' Rimosso il fallback arbitrario su stringhe esadecimali a 64 caratteri per prevenire falsi positivi (commit SHA, ecc.)
-        Return String.Empty
+    Friend Shared Function ExtractSha256FromText(text As String, Optional filename As String = Nothing) As String
+        Return UpdateIntegrityPolicy.ExtractSha256FromText(text, filename)
     End Function
 
     ''' <summary>
-    ''' Calcola l'hash crittografico SHA-256 in formato esadecimale minuscolo leggendo direttamente da uno Stream.
+    ''' Computes the lowercase hexadecimal SHA-256 hash directly from a stream.
     ''' </summary>
     Private Shared Async Function ComputeSha256Async(stream As Stream) As Task(Of String)
-        If stream Is Nothing Then Return String.Empty
-        Dim hashBytes = Await SHA256.HashDataAsync(stream)
-        Return Convert.ToHexString(hashBytes).ToLowerInvariant()
+        Return Await UpdateIntegrityPolicy.ComputeSha256Async(stream)
     End Function
 
     ''' <summary>
-    ''' Calcola l'hash crittografico SHA-256 in formato esadecimale minuscolo per un array di byte.
+    ''' Computes the lowercase hexadecimal SHA-256 hash for a byte array.
     ''' </summary>
     Private Shared Function ComputeSha256(data As Byte()) As String
-        If data Is Nothing OrElse data.Length = 0 Then Return String.Empty
-        Dim hashBytes = SHA256.HashData(data)
-        Return Convert.ToHexString(hashBytes).ToLowerInvariant()
+        Return UpdateIntegrityPolicy.ComputeSha256(data)
     End Function
 
     ''' <summary>
@@ -405,10 +378,7 @@ Public Class UpdateChecker
                 notes = prop.GetString()
             End If
 
-            Dim zipUrl As String = String.Empty
-            Dim zipName As String = String.Empty
-            Dim sha256Url As String = String.Empty
-
+            Dim assets As New List(Of (Name As String, Url As String))()
             If rel.TryGetProperty("assets", prop) AndAlso prop.ValueKind = JsonValueKind.Array Then
                 For Each asset In prop.EnumerateArray()
                     Dim assetProp As JsonElement = Nothing
@@ -423,18 +393,14 @@ Public Class UpdateChecker
                         assetUrl = assetProp.GetString()
                     End If
 
-                    If name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) Then
-                        zipUrl = assetUrl
-                        zipName = name
-                    ElseIf name.EndsWith(".sha256", StringComparison.OrdinalIgnoreCase) OrElse
-                           name.EndsWith(".sha256sum", StringComparison.OrdinalIgnoreCase) OrElse
-                           name.Equals("SHA256SUMS", StringComparison.OrdinalIgnoreCase) OrElse
-                           name.Equals("SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase) OrElse
-                           name.Equals("checksums.txt", StringComparison.OrdinalIgnoreCase) Then
-                        sha256Url = assetUrl
-                    End If
+                    assets.Add((name, assetUrl))
                 Next
             End If
+
+            Dim selectedAssets = UpdateIntegrityPolicy.SelectReleaseAssets(assets)
+            Dim zipUrl = selectedAssets.ZipUrl
+            Dim zipName = selectedAssets.ZipFileName
+            Dim sha256Url = If(selectedAssets.ChecksumAssetUrls.Count > 0, selectedAssets.ChecksumAssetUrls(0), String.Empty)
 
             Dim expectedHash = ExtractSha256FromText(notes, zipName)
             Return New ReleaseInfo With {
@@ -442,6 +408,7 @@ Public Class UpdateChecker
                 .DownloadUrl = zipUrl,
                 .ZipFileName = zipName,
                 .Sha256Url = sha256Url,
+                .ChecksumAssetUrls = selectedAssets.ChecksumAssetUrls,
                 .ExpectedSha256 = expectedHash,
                 .Notes = notes
             }
@@ -569,31 +536,44 @@ Public Class UpdateChecker
                 End Try
             End If
 
-            ' 1. Verify SHA-256 cryptographic checksum availability (Fail-Closed)
-            Dim expectedHash = releaseInfo.ExpectedSha256
-
-            ' If absent from release notes, download the attached checksum asset
-            If String.IsNullOrEmpty(expectedHash) AndAlso Not String.IsNullOrEmpty(releaseInfo.Sha256Url) Then
-                Try
-                    Log($"Downloading SHA-256 checksum file from: {releaseInfo.Sha256Url}")
-                    Dim checksumContent = Await _httpClient.GetStringAsync(releaseInfo.Sha256Url)
-                    expectedHash = ExtractSha256FromText(checksumContent, releaseInfo.ZipFileName)
-                Catch ex As Exception
-                    Log($"Could not download or parse checksum asset: {ex.Message}")
-                End Try
+            ' 1. Verify SHA-256 cryptographic checksum availability (Fail-Closed).
+            ' Prefer attached checksum asset(s) over release notes when available.
+            Dim checksumUrls As IEnumerable(Of String) = releaseInfo.ChecksumAssetUrls
+            If (releaseInfo.ChecksumAssetUrls Is Nothing OrElse releaseInfo.ChecksumAssetUrls.Count = 0) AndAlso Not String.IsNullOrEmpty(releaseInfo.Sha256Url) Then
+                checksumUrls = New String() {releaseInfo.Sha256Url}
             End If
 
-            ' FAIL-CLOSED: Abort strictly if no verifiable SHA-256 checksum is available
+            Dim expectedHash = Await UpdateIntegrityPolicy.ResolveExpectedSha256Async(
+                checksumAssetUrls:=checksumUrls,
+                releaseNotes:=releaseInfo.Notes,
+                zipFileName:=releaseInfo.ZipFileName,
+                fetchTextAsync:=Function(url) _httpClient.GetStringAsync(url),
+                logAction:=AddressOf Log
+            )
+
+            ' FAIL-CLOSED: Abort strictly if no verifiable SHA-256 checksum matching the target ZIP is available.
             If String.IsNullOrEmpty(expectedHash) Then
                 Log("Security fail-closed: no valid SHA-256 checksum found for this release.")
+                If Application.Current IsNot Nothing Then
+                    Try
+                        If Application.Current.Dispatcher.CheckAccess() Then
+                            System.Windows.Input.Mouse.OverrideCursor = Nothing
+                        Else
+                            Application.Current.Dispatcher.Invoke(Sub()
+                                System.Windows.Input.Mouse.OverrideCursor = Nothing
+                            End Sub)
+                        End If
+                    Catch
+                    End Try
+                End If
                 Dim missingChecksumMsg = If(loc IsNot Nothing,
                     loc.Get("update_missing_checksum"),
-                    "Impossibile verificare l'integrità dell'aggiornamento." & vbCrLf & vbCrLf &
-                    "Nessun checksum crittografico SHA-256 valido è stato fornito con questa versione su GitHub." & vbCrLf & vbCrLf &
-                    "L'aggiornamento è stato interrotto per garantire la sicurezza del sistema.")
+                    "Cannot verify update integrity." & vbCrLf & vbCrLf &
+                    "No valid SHA-256 cryptographic checksum was provided with this version on GitHub." & vbCrLf & vbCrLf &
+                    "The update has been aborted for security reasons.")
                 ShowMessageBox(
                     missingChecksumMsg,
-                    If(loc IsNot Nothing, loc.Get("update_integrity_failed_title"), "Errore Integrità Aggiornamento"),
+                    If(loc IsNot Nothing, loc.Get("update_integrity_failed_title"), "Update Integrity Error"),
                     MessageBoxButton.OK,
                     MessageBoxImage.Error
                 )
@@ -698,14 +678,11 @@ Public Class UpdateChecker
                     dialog.UpdateStatus(If(loc IsNot Nothing, loc.Get("update_stage_verifying"), "Verifica integritÃ  crittografica SHA-256 e firma..."), "")
                 End If
 
-                Dim computedSha256 As String
-                Using fs = File.OpenRead(tempZipPath)
-                    computedSha256 = Await ComputeSha256Async(fs)
-                End Using
+                Dim integrityResult = Await UpdateIntegrityPolicy.VerifyFileSha256Async(tempZipPath, expectedHash)
+                Dim computedSha256 = integrityResult.ComputedHash
                 Log($"Downloaded update file SHA-256: {computedSha256}")
 
-                If Not String.Equals(computedSha256, expectedHash, StringComparison.OrdinalIgnoreCase) Then
-                    Log($"SHA-256 mismatch! Computed: {computedSha256}, Expected: {expectedHash}")
+                If Not integrityResult.IsAllowed Then
                     If dialog IsNot Nothing Then
                         Try
                             dialog.Close()
@@ -713,19 +690,35 @@ Public Class UpdateChecker
                         End Try
                         dialog = Nothing
                     End If
-                    Dim mismatchMsg = If(loc IsNot Nothing,
-                        loc.Get("update_checksum_mismatch", New Dictionary(Of String, String) From {{"computed", computedSha256}, {"expected", expectedHash}}),
-                        "Verifica di integritÃ  fallita!" & vbCrLf & vbCrLf &
-                        "L'impronta crittografica SHA-256 del file di aggiornamento scaricato non corrisponde a quella attesa:" & vbCrLf & vbCrLf &
-                        $"Hash calcolato: {computedSha256}" & vbCrLf &
-                        $"Hash atteso:    {expectedHash}" & vbCrLf & vbCrLf &
-                        "L'aggiornamento Ã¨ stato interrotto per garantire la sicurezza del sistema.")
-                    ShowMessageBox(
-                        mismatchMsg,
-                        If(loc IsNot Nothing, loc.Get("update_integrity_failed_title"), "Errore IntegritÃ  Aggiornamento"),
-                        MessageBoxButton.OK,
-                        MessageBoxImage.Error
-                    )
+                    If integrityResult.Status = IntegrityCheckStatus.MissingChecksum Then
+                        Log("Security fail-closed: expected SHA-256 checksum was missing during verification.")
+                        Dim missingChecksumMsg = If(loc IsNot Nothing,
+                            loc.Get("update_missing_checksum"),
+                            "Cannot verify update integrity." & vbCrLf & vbCrLf &
+                            "No valid SHA-256 cryptographic checksum was provided with this version on GitHub." & vbCrLf & vbCrLf &
+                            "The update has been aborted for security reasons.")
+                        ShowMessageBox(
+                            missingChecksumMsg,
+                            If(loc IsNot Nothing, loc.Get("update_integrity_failed_title"), "Update Integrity Error"),
+                            MessageBoxButton.OK,
+                            MessageBoxImage.Error
+                        )
+                    Else
+                        Log($"SHA-256 mismatch! Computed: {computedSha256}, Expected: {integrityResult.ExpectedHash}")
+                        Dim mismatchMsg = If(loc IsNot Nothing,
+                            loc.Get("update_checksum_mismatch", New Dictionary(Of String, String) From {{"computed", computedSha256}, {"expected", integrityResult.ExpectedHash}}),
+                            "Update integrity check failed!" & vbCrLf & vbCrLf &
+                            "The SHA-256 cryptographic hash of the downloaded update file does not match the expected hash:" & vbCrLf & vbCrLf &
+                            $"Computed: {computedSha256}" & vbCrLf &
+                            $"Expected: {integrityResult.ExpectedHash}" & vbCrLf & vbCrLf &
+                            "The update has been aborted to ensure system safety.")
+                        ShowMessageBox(
+                            mismatchMsg,
+                            If(loc IsNot Nothing, loc.Get("update_integrity_failed_title"), "Update Integrity Error"),
+                            MessageBoxButton.OK,
+                            MessageBoxImage.Error
+                        )
+                    End If
                     Return
                 Else
                     Log($"Update integrity verified successfully with SHA-256: {computedSha256}")

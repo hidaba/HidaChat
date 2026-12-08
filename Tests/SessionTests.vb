@@ -436,6 +436,7 @@ Module SessionTests
             TestBulkSenderPolicy()
             Await TestTodo80And84And85Async()
             Await TestUpdateSessionPolicyAsync()
+            Await TestUpdateIntegrityPolicyAsync()
         Finally
             NetworkProfileSync.ReleaseSessionLock("unit")
             Directory.Delete(testRoot, recursive:=True)
@@ -2739,6 +2740,135 @@ Module SessionTests
         Finally
             Try
                 If Directory.Exists(testRoot) Then Directory.Delete(testRoot, True)
+            Catch
+            End Try
+        End Try
+    End Function
+
+    Private Async Function TestUpdateIntegrityPolicyAsync() As Task
+        ' TASK-0093: Multi-asset SHA256SUMS, filename:hash, ./ and * prefix stripping, and Fail-Closed enforcement
+        Dim targetZip = "HidaChat-v1.6.5-beta.zip"
+        Dim hashTarget = New String("a"c, 64)
+        Dim hashOther1 = New String("b"c, 64)
+        Dim hashOther2 = New String("c"c, 64)
+        Dim hashSig = New String("d"c, 64)
+        Dim hashCommit = New String("e"c, 64)
+
+        ' 1. Multi-asset SHA256SUMS with similar filenames, binary '*', './' and '.\' prefixes
+        Dim sha256SumsContent = String.Join(vbLf, {
+            "# Release checksums",
+            $"{hashOther1}  HidaChat-v1.6.5-beta-arm64.zip",
+            $"{hashSig}  HidaChat-v1.6.5-beta.zip.sig",
+            $"{hashTarget.ToUpperInvariant()} *./{targetZip}",
+            $"{hashOther2} *.\other-package.zip"
+        })
+        Check(UpdateIntegrityPolicy.ExtractSha256FromText(sha256SumsContent, targetZip) = hashTarget,
+              "ExtractSha256FromText selects exact zip hash from multi-asset SHA256SUMS with *./ prefix and normalizes lowercase")
+        Check(UpdateIntegrityPolicy.ExtractSha256FromText(sha256SumsContent, "other-package.zip") = hashOther2,
+              "ExtractSha256FromText strips *.\ prefix for other-package.zip")
+        Check(UpdateIntegrityPolicy.ExtractSha256FromText(sha256SumsContent, "missing-package.zip") = String.Empty,
+              "ExtractSha256FromText returns empty when target zip is absent from multi-asset SHA256SUMS (Fail-Closed)")
+
+        ' 2. filename: hash format (with ./ prefix, quotes, backticks, and spaces)
+        Dim colonFormatContent = String.Join(vbCrLf, {
+            $"other.zip: {hashOther1}",
+            $"./{targetZip}: {hashTarget.ToUpperInvariant()}",
+            $"extra.tar.gz: {hashOther2}"
+        })
+        Check(UpdateIntegrityPolicy.ExtractSha256FromText(colonFormatContent, targetZip) = hashTarget,
+              "ExtractSha256FromText parses './filename: hash' format accurately")
+
+        Dim bsdFormatContent = $"SHA256 (./{targetZip}) = {hashTarget}"
+        Check(UpdateIntegrityPolicy.ExtractSha256FromText(bsdFormatContent, targetZip) = hashTarget,
+              "ExtractSha256FromText parses BSD 'SHA256 (./filename) = hash' format")
+
+        ' 3. Single unambiguous hash vs commit SHA / wrong-file / ambiguous multi-hash rejection
+        Check(UpdateIntegrityPolicy.ExtractSha256FromText($"  {hashTarget.ToUpperInvariant()}  " & vbCrLf, targetZip) = hashTarget,
+              "ExtractSha256FromText accepts standalone single-hash .sha256 file")
+        Check(UpdateIntegrityPolicy.ExtractSha256FromText($"Release notes" & vbLf & $"SHA-256: {hashTarget}", targetZip) = hashTarget,
+              "ExtractSha256FromText accepts single explicitly labeled SHA-256 hash")
+        Check(UpdateIntegrityPolicy.ExtractSha256FromText($"Commit: {hashCommit}", targetZip) = String.Empty,
+              "ExtractSha256FromText rejects commit SHA metadata in release notes")
+        Check(UpdateIntegrityPolicy.ExtractSha256FromText($"{hashOther1}  different-file.zip", targetZip) = String.Empty,
+              "ExtractSha256FromText rejects single-entry checksum belonging to a different filename")
+        Check(UpdateIntegrityPolicy.ExtractSha256FromText($"SHA-256: {hashTarget}" & vbLf & $"Commit: {hashCommit}", targetZip) = String.Empty,
+              "ExtractSha256FromText rejects ambiguous multi-hash release notes without filename pairing")
+        Check(UpdateIntegrityPolicy.ExtractSha256FromText($"Commit: {hashCommit}" & vbLf & $"{targetZip}: {hashTarget}", targetZip) = hashTarget,
+              "ExtractSha256FromText extracts target zip hash even when commit SHA is present in release notes")
+
+        ' 4. Conflicting duplicate entries for the same filename must fail closed
+        Dim conflictingEntries = $"{hashTarget}  {targetZip}" & vbLf & $"{hashOther1}  ./{targetZip}"
+        Check(UpdateIntegrityPolicy.ExtractSha256FromText(conflictingEntries, targetZip) = String.Empty,
+              "ExtractSha256FromText fails closed when conflicting hashes exist for the same filename")
+
+        ' 5. SelectReleaseAssets prioritization across multiple ZIP and checksum assets
+        Dim assetSelection = UpdateIntegrityPolicy.SelectReleaseAssets(New(String, String)() {
+            ("symbols.zip", "https://example.test/symbols.zip"),
+            ("symbols.zip.sha256", "https://example.test/symbols.zip.sha256"),
+            ("SHA256SUMS", "https://example.test/SHA256SUMS"),
+            (targetZip, $"https://example.test/{targetZip}"),
+            ($"{targetZip}.sha256", $"https://example.test/{targetZip}.sha256")
+        })
+        Check(assetSelection.ZipFileName = targetZip,
+              "SelectReleaseAssets prioritizes HidaChat archive over secondary ZIPs")
+        Check(assetSelection.ChecksumAssetUrls.Count = 2 AndAlso
+              assetSelection.ChecksumAssetUrls(0) = $"https://example.test/{targetZip}.sha256" AndAlso
+              assetSelection.ChecksumAssetUrls(1) = "https://example.test/SHA256SUMS",
+              "SelectReleaseAssets prioritizes exact .sha256 then SHA256SUMS and excludes unrelated .zip.sha256")
+
+        ' 6. Fail-Closed ResolveExpectedSha256Async & VerifyFileSha256Async acceptance test
+        Dim testDir = Path.Combine(Path.GetTempPath(), $"HidaChat_IntegrityTest_{Guid.NewGuid():N}")
+        Directory.CreateDirectory(testDir)
+        Try
+            Dim zipFilePath = Path.Combine(testDir, targetZip)
+            Dim zipBytes = System.Text.Encoding.UTF8.GetBytes("HidaChat release payload for integrity test")
+            File.WriteAllBytes(zipFilePath, zipBytes)
+            Dim actualHash = UpdateIntegrityPolicy.ComputeSha256(zipBytes)
+
+            ' 6a. Release with NO checksum asset and NO hash in release notes -> Fail-Closed
+            Dim noHashResolved = Await UpdateIntegrityPolicy.ResolveExpectedSha256Async(
+                checksumAssetUrls:=Array.Empty(Of String)(),
+                releaseNotes:="Bug fixes and stability improvements.",
+                zipFileName:=targetZip,
+                fetchTextAsync:=Function(u) Task.FromResult(String.Empty)
+            )
+            Check(String.IsNullOrEmpty(noHashResolved),
+                  "ResolveExpectedSha256Async returns empty for release with no checksum asset and no hash in notes")
+            Dim missingCheckResult = Await UpdateIntegrityPolicy.VerifyFileSha256Async(zipFilePath, noHashResolved)
+            Check(Not missingCheckResult.IsAllowed AndAlso missingCheckResult.Status = IntegrityCheckStatus.MissingChecksum,
+                  "VerifyFileSha256Async enforces Fail-Closed (MissingChecksum) when release lacks a checksum")
+
+            ' 6b. Multi-file SHA256SUMS matching the zip -> Verified
+            Dim multiSums = $"{hashOther1}  other.zip" & vbLf & $"./{targetZip}: {actualHash}"
+            Dim validResolved = Await UpdateIntegrityPolicy.ResolveExpectedSha256Async(
+                checksumAssetUrls:=New String() {"https://example.test/SHA256SUMS"},
+                releaseNotes:=$"Commit: {hashCommit}",
+                zipFileName:=targetZip,
+                fetchTextAsync:=Function(u) Task.FromResult(multiSums)
+            )
+            Check(validResolved = actualHash,
+                  "ResolveExpectedSha256Async resolves exact hash from multi-file checksum asset ignoring unrelated commit SHA")
+            Dim validResult = Await UpdateIntegrityPolicy.VerifyFileSha256Async(zipFilePath, validResolved)
+            Check(validResult.IsAllowed AndAlso validResult.Status = IntegrityCheckStatus.Verified AndAlso validResult.ComputedHash = actualHash,
+                  "VerifyFileSha256Async allows installation when downloaded zip matches resolved SHA-256")
+
+            ' 6c. Tampered file -> ChecksumMismatch (Fail-Closed)
+            Dim tamperedResult = Await UpdateIntegrityPolicy.VerifyFileSha256Async(zipFilePath, hashOther1)
+            Check(Not tamperedResult.IsAllowed AndAlso tamperedResult.Status = IntegrityCheckStatus.ChecksumMismatch,
+                  "VerifyFileSha256Async blocks installation on SHA-256 mismatch")
+
+            ' 6d. Localization parity for integrity alert keys across all 5 languages
+            For Each lang In {"en", "it", "fr", "es", "de"}
+                Dim locObj = AppLocalizations.CreateForLanguage(lang)
+                For Each keyName In {"update_missing_checksum", "update_integrity_failed_title", "update_checksum_mismatch"}
+                    Dim val = locObj.Get(keyName)
+                    Check(Not String.IsNullOrWhiteSpace(val) AndAlso val <> keyName,
+                          $"Integrity key '{keyName}' localized in '{lang}'")
+                Next
+            Next
+        Finally
+            Try
+                If Directory.Exists(testDir) Then Directory.Delete(testDir, True)
             Catch
             End Try
         End Try

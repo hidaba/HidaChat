@@ -3,6 +3,16 @@
 [![English](https://img.shields.io/badge/Language-English-blue.svg)](DONE.md)
 [![Italiano](https://img.shields.io/badge/Lingua-Italiano-green.svg)](DONE.it.md)
 
+## 2026-12-08
+
+- [x] **TASK-0093** [Medium] SHA-256 verification: false mismatches with multiple files, filename:hash format, and fail-open if checksum is missing
+  - Result:
+    - Added `UpdateIntegrityPolicy.vb` (`IntegrityCheckStatus`, `IntegrityVerificationResult`, `ReleaseAssetSelection`, and `UpdateIntegrityPolicy` module) to centralize strict Fail-Closed OTA SHA-256 checksum extraction, release asset selection, checksum resolution, and digest verification.
+    - Hardened `ExtractSha256FromText` to parse line-by-line standard checksum formats (`hash filename`, `hash *filename`, `filename: hash`, `SHA256 (filename) = hash`, and Markdown table rows), stripping `*`, `./`, `.\`, quotes, and backticks, matching exact filenames without prefix/suffix collisions (e.g. `.zip.sig`), rejecting commit/metadata hashes and wrong-file hashes, and accepting an unpaired hash only when it is a single unambiguous standalone or checksum-labeled hash.
+    - Updated `UpdateChecker.vb` (`ParseRelease`, `ExtractSha256FromText`, and `PerformUpdateFromGitHubAsync`) to prioritize exact `<zipName>.sha256` and manifest (`SHA256SUMS`) assets via `SelectReleaseAssets`, resolve checksum assets before release notes via `ResolveExpectedSha256Async`, verify downloaded ZIPs via `VerifyFileSha256Async`, reset the wait cursor prior to showing `update_missing_checksum`, and strictly abort installation (Fail-Closed) whenever a valid checksum matching the target ZIP is missing or mismatches.
+    - Linked `UpdateIntegrityPolicy.vb` in `Tests/HidaChat.SessionTests.vbproj` and added regression and acceptance tests in `Tests/SessionTests.vb` covering multi-asset `SHA256SUMS`, `./` and `*` prefixes, `filename: hash`, commit SHA rejection, missing checksum Fail-Closed enforcement, tampered ZIP mismatch, and 5-language integrity localization parity.
+  - Verification: Passed `dotnet build WhatsAppVB\HidaChat.vbproj --nologo` (0 warnings, 0 errors) and `Tests/HidaChat.SessionTests.vbproj` (1576 passing regression assertions).
+
 ## 2026-12-07
 
 - [x] **TASK-0084** [Medium] CSV parser breaks multiline messages and may pick the wrong separator

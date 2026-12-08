@@ -38,20 +38,6 @@
 
 ## Aggiornamenti OTA e Ciclo di Vita
 
-- [ ] **TASK-0093** [Media] Verifica SHA-256: falsi mismatch con file multipli, formato nome: hash e fail-open se manca il checksum
-  - **File**: `UpdateChecker.vb` (metodo `ExtractSha256FromText`)
-  - **Correlato a**: TASK-0040
-  - **Problema / Esigenza**:
-    1. Se la release non ha né file di checksum né hash nelle note, l'installazione procede comunque ("Verified via HTTPS transport"). Questo comportamento fail-open contraddice quanto dichiarato nell'item TASK-0040. L'assenza di hash verificabile deve essere considerata un errore (o avviso esplicito bloccante) anziché procedere silenziosamente.
-    2. In `ExtractSha256FromText`, il fallback che preleva la prima stringa esadecimale da 64 caratteri rischia di estrarre un hash non pertinente in presenza di file `SHA256SUMS` multi-asset o commit SHA nelle note, bloccando l'aggiornamento per falso "mismatch".
-    3. I formati di checksum del tipo `nomefile: hash` o `hash *nomefile` con prefissi relativi `./` non vengono gestiti correttamente.
-  - **Fix da implementare**:
-    - Rimuovere il fallback permissivo sulla prima stringa da 64 caratteri hex; estrarre l'hash solo se esplicitamente associato al nome del file zip o se nel testo è presente un unico e inequivocabile hash.
-    - Supportare i formati standard di checksum (`hash nomefile`, `hash *nomefile` e `nomefile: hash`), rimuovendo prefissi `./` e caratteri escape `*`.
-    - Applicare rigorosamente la policy Fail-Closed: se nessun checksum valido e univoco viene individuato per il file scaricato, bloccare l'aggiornamento con un avviso chiaro anziché consentire l'installazione non verificata.
-  - **Test di accettazione**: Fornire un file `SHA256SUMS` con più file, un file con formato `nomefile: hash` e una release priva di hash. Verificare l'estrazione corretta dell'hash corrispondente allo zip e che l'assenza di checksum blocchi l'installazione con notifica di errore integrità.
-  - **Priorità**: P2 (Gravità media) | **Impatto**: Medio-Alto | **Sforzo**: Basso-Medio
-
 - [ ] **TASK-0094** [Media] Controllo manuale aggiornamenti privo di feedback all'utente su errori di rete o assenza asset e mancato retry all'avvio
   - **File**: `UpdateChecker.vb` (metodi `CheckForUpdatesAsync`, `FetchGitHubReleaseInfoAsync`)
   - **Problema / Esigenza**:

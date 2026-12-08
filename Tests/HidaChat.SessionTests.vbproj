@@ -27,6 +27,7 @@
     <Compile Include="../UpdateScriptPolicy.vb" Link="UpdateScriptPolicy.vb" />
     <Compile Include="../UpdateBackupPolicy.vb" Link="UpdateBackupPolicy.vb" />
     <Compile Include="../UpdateSessionPolicy.vb" Link="UpdateSessionPolicy.vb" />
+    <Compile Include="../UpdateIntegrityPolicy.vb" Link="UpdateIntegrityPolicy.vb" />
     <Compile Include="../TlsCertificatePolicy.vb" Link="TlsCertificatePolicy.vb" />
     <Compile Include="../TailscaleOfflinePolicy.vb" Link="TailscaleOfflinePolicy.vb" />
     <Compile Include="../ConnectionTestPolicy.vb" Link="ConnectionTestPolicy.vb" />

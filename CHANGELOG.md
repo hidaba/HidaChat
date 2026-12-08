@@ -5,6 +5,15 @@
 
 ---
 
+## [1.6.5-beta] - 2026-12-08
+
+### Pre-release / Beta — Fail-Closed OTA SHA-256 Checksum Parsing, Multi-Asset Support & Integrity Enforcement
+- **OTA SHA-256 Verification & Asset Selection (`UpdateIntegrityPolicy.vb`, `UpdateChecker.vb`, `Constants.vb`, `Tests/HidaChat.SessionTests.vbproj`, `Tests/SessionTests.vb` — TASK-0093)**:
+  - **Added** `UpdateIntegrityPolicy.vb` (`IntegrityCheckStatus`, `IntegrityVerificationResult`, `ReleaseAssetSelection`, and `UpdateIntegrityPolicy`) to centralize strict Fail-Closed SHA-256 extraction, release asset selection, checksum resolution, and file digest verification.
+  - **Fixed** `ExtractSha256FromText` failing on `filename: hash`, `hash *./filename`, `SHA256 (./filename) = hash`, and multi-asset `SHA256SUMS` files, stripping `*`, `./`, `.\`, quotes, and backticks while preventing suffix/prefix collisions (such as `.zip.sig`), rejecting commit/metadata hashes and other-file hashes, and allowing an unpaired hash only when it is a single unambiguous checksum.
+  - **Security**: Enforced strict Fail-Closed verification across `UpdateChecker.vb` (`ParseRelease`, `PerformUpdateFromGitHubAsync`) by prioritizing exact `<zipName>.sha256` and manifest (`SHA256SUMS`) assets via `SelectReleaseAssets`, resolving attached checksum assets before release notes (`ResolveExpectedSha256Async`), verifying downloaded archives via `VerifyFileSha256Async`, resetting the wait cursor before error dialogs, and blocking unverified installations when a matching checksum is missing or invalid.
+  - **Added** unit and acceptance tests in `Tests/SessionTests.vb` covering multi-asset `SHA256SUMS`, `./` and `*` prefixes, `filename: hash`, commit SHA rejection, missing checksum Fail-Closed enforcement, tampered archive mismatch, and 5-language localization parity (1576 passing assertions).
+
 ## [1.6.4-beta] - 2026-12-07
 
 ### Pre-release / Beta — RFC 4180 Multiline CSV Parser, Ambiguous Delimiter Detection & Explicit Separator Selection

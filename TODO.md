@@ -38,20 +38,6 @@
 
 ## OTA Updates & Lifecycle
 
-- [ ] **TASK-0093** [Medium] SHA-256 verification: false mismatches with multiple files, filename:hash format, and fail-open if checksum is missing
-  - **File**: `UpdateChecker.vb` (`ExtractSha256FromText` method)
-  - **Related to**: TASK-0040
-  - **Problem / Need**:
-    1. If the release lacks both an asset checksum and release notes hash, update currently proceeds ("Verified via HTTPS transport"). This fail-open behavior contradicts the verified integrity requirement of TASK-0040. Missing hash must be treated as an error (or explicit warning) rather than silently proceeding.
-    2. In `ExtractSha256FromText`, the fallback searching for "any 64-hex string" picks the wrong hash when encountering multi-asset `SHA256SUMS` files or commit SHAs in release notes, causing false "Integrity check failed" errors.
-    3. Checksum formats like `filename: hash` or `hash *filename` with relative `./` prefixes are not reliably parsed.
-  - **Fix to Implement**:
-    - Remove loose/permissive 64-hex fallback; only extract hash if explicitly paired with the target zip filename or if the text contains a single unambiguous hash.
-    - Support standard checksum lines (`hash filename`, `hash *filename`, and `filename: hash`), stripping `./` and `*` prefixes.
-    - Enforce strict Fail-Closed policy: if no valid checksum is found matching the downloaded zip, abort update with a clear error dialog instead of allowing unverified installation.
-  - **Acceptance Test**: Test with a `SHA256SUMS` file containing multiple hashes, a `filename: hash` formatted file, and a release with no hash. Verify correct hash extraction and that missing checksum halts installation with an integrity alert.
-  - **Priority**: P2 (Medium severity) | **Impact**: Medium-High | **Effort**: Low-Medium
-
 - [ ] **TASK-0094** [Medium] Manual update check lacks user feedback on network errors or missing assets and startup latch bug
   - **File**: `UpdateChecker.vb` (`CheckForUpdatesAsync`, `FetchGitHubReleaseInfoAsync` methods)
   - **Problem / Need**:
