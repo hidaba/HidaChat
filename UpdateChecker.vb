@@ -2,6 +2,7 @@
 Imports System.IO.Compression
 Imports System.Net.Http
 Imports System.Net.Http.Headers
+Imports System.Net.NetworkInformation
 Imports System.Diagnostics
 Imports System.Threading
 Imports System.Threading.Tasks
@@ -15,11 +16,16 @@ Imports System.Text.RegularExpressions
 ''' Gestisce il controllo, download ed installazione automatica degli aggiornamenti tramite GitHub Releases o cartella di rete locale (OTA).
 ''' </summary>
 Public Class UpdateChecker
-    Private Shared _hasChecked As Boolean = False
-    Private Shared _isCheckingOrUpdating As Integer = 0
+    Private Shared ReadOnly _checkState As New UpdateCheckState()
     Private Shared ReadOnly _httpClient As New HttpClient()
     Private Shared ReadOnly _downloadClient As HttpClient = UpdateDownloadPolicy.CreateDedicatedDownloadClient(Constants.AppVersion)
     Private Shared ReadOnly _logLock As New Object()
+    Private Shared ReadOnly _startupRetryLock As New Object()
+    Private Shared _startupRetryHooked As Boolean = False
+    Private Shared _startupRetryAttempted As Boolean = False
+    Private Shared _startupRetryCts As CancellationTokenSource = Nothing
+    Private Shared _startupSettings As SettingsController = Nothing
+    Private Shared _startupAccountManager As AccountManager = Nothing
 
     Shared Sub New()
         _httpClient.Timeout = TimeSpan.FromSeconds(15)
@@ -84,120 +90,123 @@ Public Class UpdateChecker
     End Function
 
     ''' <summary>
-    ''' Rimuove il prefisso 'v' e gli spazi vuoti da una stringa di versione (es. "v1.2.0" -> "1.2.0").
+    ''' Strips leading 'v' prefix and whitespace from a version string (e.g. "v1.2.0" -> "1.2.0").
     ''' </summary>
     Private Shared Function CleanVersionString(verStr As String) As String
-        If String.IsNullOrWhiteSpace(verStr) Then Return String.Empty
-        Dim clean = verStr.Trim()
-        If clean.StartsWith("v", StringComparison.OrdinalIgnoreCase) Then
-            clean = clean.Substring(1)
-        End If
-        Return clean
+        Return UpdateCheckPolicy.CleanVersionString(verStr)
     End Function
 
     ''' <summary>
-    ''' Confronta due identificatori o suffissi di pre-release (es. "beta2" vs "beta10", "beta.1" vs "beta.2", "rc1" vs "beta2")
-    ''' secondo le specifiche SemVer, gestendo il parsing numerico dei singoli token.
+    ''' Compares two SemVer pre-release identifiers or suffixes (e.g. "beta2" vs "beta10").
     ''' </summary>
     Friend Shared Function ComparePrerelease(preA As String, preB As String) As Integer
-        If String.Equals(preA, preB, StringComparison.OrdinalIgnoreCase) Then Return 0
-        If String.IsNullOrEmpty(preA) AndAlso Not String.IsNullOrEmpty(preB) Then Return 1
-        If Not String.IsNullOrEmpty(preA) AndAlso String.IsNullOrEmpty(preB) Then Return -1
-
-        Dim matchesA = Regex.Matches(preA, "\d+|[^\d\.\-_+]+")
-        Dim matchesB = Regex.Matches(preB, "\d+|[^\d\.\-_+]+")
-
-        Dim count = Math.Min(matchesA.Count, matchesB.Count)
-        For i As Integer = 0 To count - 1
-            Dim tokenA = matchesA(i).Value
-            Dim tokenB = matchesB(i).Value
-
-            Dim valA As Long
-            Dim valB As Long
-            Dim isNumA = Long.TryParse(tokenA, valA)
-            Dim isNumB = Long.TryParse(tokenB, valB)
-
-            If isNumA AndAlso isNumB Then
-                If valA <> valB Then
-                    Return valA.CompareTo(valB)
-                End If
-            ElseIf isNumA AndAlso Not isNumB Then
-                ' In SemVer un identificatore numerico ha precedenza inferiore a un identificatore alfabetico
-                Return -1
-            ElseIf Not isNumA AndAlso isNumB Then
-                Return 1
-            Else
-                Dim cmp = String.Compare(tokenA, tokenB, StringComparison.OrdinalIgnoreCase)
-                If cmp <> 0 Then
-                    Return cmp
-                End If
-            End If
-        Next
-
-        ' Se tutti i token comuni sono identici, la versione con più token ha precedenza maggiore (es. "beta.1" > "beta")
-        Return matchesA.Count.CompareTo(matchesB.Count)
+        Return UpdateCheckPolicy.ComparePrerelease(preA, preB)
     End Function
 
     ''' <summary>
-    ''' Confronta la versione remota con la versione corrente e restituisce true se la versione remota è più recente.
-    ''' Gestisce correttamente la separazione tra parti numeriche e suffissi di pre-release (es. "0.2.4-beta" vs "0.2.3", "beta10" vs "beta2").
+    ''' Returns True if the remote version is strictly newer than the current version.
     ''' </summary>
     Public Shared Function IsNewerVersion(remote As String, current As String) As Boolean
-        Dim cleanRemote = CleanVersionString(remote)
-        Dim cleanCurrent = CleanVersionString(current)
-
-        If String.IsNullOrEmpty(cleanRemote) OrElse String.IsNullOrEmpty(cleanCurrent) Then
-            Return False
-        End If
-
-        Dim remoteBase As String = cleanRemote
-        Dim remotePre As String = String.Empty
-        Dim remoteDashIdx = cleanRemote.IndexOf("-"c)
-        If remoteDashIdx >= 0 Then
-            remoteBase = cleanRemote.Substring(0, remoteDashIdx)
-            remotePre = cleanRemote.Substring(remoteDashIdx + 1).Trim()
-        End If
-
-        Dim currentBase As String = cleanCurrent
-        Dim currentPre As String = String.Empty
-        Dim currentDashIdx = cleanCurrent.IndexOf("-"c)
-        If currentDashIdx >= 0 Then
-            currentBase = cleanCurrent.Substring(0, currentDashIdx)
-            currentPre = cleanCurrent.Substring(currentDashIdx + 1).Trim()
-        End If
-
-        Dim rParts = remoteBase.Split("."c)
-        Dim cParts = currentBase.Split("."c)
-        Dim maxLen = Math.Max(rParts.Length, cParts.Length)
-
-        For i As Integer = 0 To maxLen - 1
-            Dim rVal As Integer = 0
-            Dim cVal As Integer = 0
-            If i < rParts.Length Then Integer.TryParse(rParts(i), rVal)
-            If i < cParts.Length Then Integer.TryParse(cParts(i), cVal)
-
-            If rVal > cVal Then Return True
-            If rVal < cVal Then Return False
-        Next
-
-        ' Se la parte numerica base è identica, confronta i suffissi prerelease:
-        ' 1. Se remote non ha prerelease (release stabile) e current ha prerelease (beta), remote è più recente.
-        If String.IsNullOrEmpty(remotePre) AndAlso Not String.IsNullOrEmpty(currentPre) Then
-            Return True
-        End If
-
-        ' 2. Se remote ha prerelease (beta) e current non ha prerelease (stabile), remote è considerata antecedente alla stabile.
-        If Not String.IsNullOrEmpty(remotePre) AndAlso String.IsNullOrEmpty(currentPre) Then
-            Return False
-        End If
-
-        ' 3. Se entrambe hanno prerelease, confronta i suffissi con semantica SemVer numerica (es. "beta10" > "beta2")
-        If Not String.IsNullOrEmpty(remotePre) AndAlso Not String.IsNullOrEmpty(currentPre) Then
-            Return ComparePrerelease(remotePre, currentPre) > 0
-        End If
-
-        Return False
+        Return UpdateCheckPolicy.IsNewerVersion(remote, current)
     End Function
+
+    Private Shared Function MapDialogImage(severity As UpdateDialogSeverity) As MessageBoxImage
+        Select Case severity
+            Case UpdateDialogSeverity.Information
+                Return MessageBoxImage.Information
+            Case UpdateDialogSeverity.Warning
+                Return MessageBoxImage.Warning
+            Case UpdateDialogSeverity.ErrorAlert
+                Return MessageBoxImage.Error
+            Case Else
+                Return MessageBoxImage.None
+        End Select
+    End Function
+
+    Private Shared Sub EnsureStartupRetryHook(settings As SettingsController, accountManager As AccountManager)
+        SyncLock _startupRetryLock
+            _startupSettings = settings
+            _startupAccountManager = accountManager
+            If Not _startupRetryHooked AndAlso Not _checkState.HasChecked Then
+                AddHandler NetworkChange.NetworkAvailabilityChanged, AddressOf OnNetworkAvailabilityChanged
+                _startupRetryHooked = True
+            End If
+        End SyncLock
+    End Sub
+
+    Private Shared Sub OnNetworkAvailabilityChanged(sender As Object, e As NetworkAvailabilityEventArgs)
+        If Not e.IsAvailable OrElse _checkState.HasChecked Then Return
+
+        Dim settings As SettingsController
+        Dim accountManager As AccountManager
+        SyncLock _startupRetryLock
+            settings = _startupSettings
+            accountManager = _startupAccountManager
+        End SyncLock
+
+        If settings Is Nothing OrElse Not settings.CheckForUpdates Then Return
+
+        Log("Network availability restored; retrying startup update check.")
+        Dim ignore = Task.Run(Async Function()
+                                  Await Task.Delay(TimeSpan.FromSeconds(2))
+                                  If Not _checkState.HasChecked Then
+                                      Await CheckForUpdatesAsync(settings, accountManager, force:=False)
+                                  End If
+                              End Function)
+    End Sub
+
+    Private Shared Sub ScheduleDelayedStartupRetry(settings As SettingsController, accountManager As AccountManager)
+        If settings Is Nothing OrElse Not settings.CheckForUpdates OrElse _checkState.HasChecked Then Return
+
+        Dim token As CancellationToken
+        SyncLock _startupRetryLock
+            If _startupRetryAttempted OrElse _startupRetryCts IsNot Nothing Then Return
+            _startupRetryAttempted = True
+            _startupRetryCts = New CancellationTokenSource()
+            token = _startupRetryCts.Token
+        End SyncLock
+
+        Dim ignore = Task.Run(Async Function()
+                                  Try
+                                      Await Task.Delay(TimeSpan.FromSeconds(30), token)
+                                      If Not token.IsCancellationRequested AndAlso Not _checkState.HasChecked AndAlso settings.CheckForUpdates Then
+                                          Log("Retrying startup update check after transient initial failure.")
+                                          Await CheckForUpdatesAsync(settings, accountManager, force:=False)
+                                      End If
+                                  Catch ex As OperationCanceledException
+                                      ' Cancelled on shutdown or after a successful check.
+                                  Catch ex As Exception
+                                      Log($"Delayed startup update retry error: {ex.Message}")
+                                  Finally
+                                      SyncLock _startupRetryLock
+                                          If _startupRetryCts IsNot Nothing Then
+                                              _startupRetryCts.Dispose()
+                                              _startupRetryCts = Nothing
+                                          End If
+                                      End SyncLock
+                                  End Try
+                              End Function)
+    End Sub
+
+    ''' <summary>
+    ''' Cancels any pending startup update retry timer and detaches the network availability listener.
+    ''' </summary>
+    Public Shared Sub CancelPendingStartupRetry()
+        SyncLock _startupRetryLock
+            If _startupRetryHooked Then
+                RemoveHandler NetworkChange.NetworkAvailabilityChanged, AddressOf OnNetworkAvailabilityChanged
+                _startupRetryHooked = False
+            End If
+            If _startupRetryCts IsNot Nothing Then
+                Try
+                    _startupRetryCts.Cancel()
+                    _startupRetryCts.Dispose()
+                Catch
+                End Try
+                _startupRetryCts = Nothing
+            End If
+        End SyncLock
+    End Sub
 
     ''' <summary>
     ''' Checks for updates on GitHub Releases and performs download and installation when appropriate.
@@ -211,109 +220,55 @@ Public Class UpdateChecker
         accountManager As AccountManager,
         Optional force As Boolean = False
     ) As Task
-        If Not force AndAlso _hasChecked Then Return
+        If Not force AndAlso _checkState.HasChecked Then Return
 
         Dim installDir = Path.GetDirectoryName(Process.GetCurrentProcess().MainModule.FileName)
         Dim loc = settings?.Localizations
+        Dim checkUpdatesEnabled = If(settings IsNot Nothing, settings.CheckForUpdates, True)
+        Dim useBeta = If(settings IsNot Nothing, settings.UseBetaChannel, False)
 
-        If Interlocked.CompareExchange(_isCheckingOrUpdating, 1, 0) <> 0 Then
-            Log("Concurrent update check skipped: another check or update is already in progress.")
-            If force Then
-                Dim busyMsg = If(loc IsNot Nothing,
-                    loc.Get("update_already_in_progress"),
-                    "An update is already in progress for this installation. Please wait for it to finish.")
-                Dim busyTitle = If(loc IsNot Nothing, loc.Get("update_dialog_title"), "HidaChat Update")
-                ShowMessageBox(busyMsg, busyTitle, MessageBoxButton.OK, MessageBoxImage.Information)
-            End If
-            Return
+        If Not force AndAlso checkUpdatesEnabled Then
+            EnsureStartupRetryHook(settings, accountManager)
         End If
 
         Try
-            _hasChecked = True
+            Dim decision = Await UpdateCheckPolicy.ExecuteUpdateCheckAsync(
+                state:=_checkState,
+                httpClient:=_httpClient,
+                useBeta:=useBeta,
+                checkForUpdatesEnabled:=checkUpdatesEnabled,
+                currentVersion:=Constants.AppVersion,
+                force:=force,
+                loc:=loc,
+                onUpdateAvailableAsync:=Function(releaseInfo) PerformUpdateFromGitHubAsync(releaseInfo, installDir, settings, isManualCheck:=force),
+                logAction:=AddressOf Log
+            )
 
-            If Not force AndAlso Not settings.CheckForUpdates Then
-                Log("Update check on launch is disabled by user.")
-                Return
+            If decision.CheckSucceeded Then
+                CancelPendingStartupRetry()
+            ElseIf decision.ShouldScheduleStartupRetry AndAlso Not _checkState.HasChecked Then
+                ScheduleDelayedStartupRetry(settings, accountManager)
             End If
 
-            Try
-                ' 1. Check remote version via GitHub Releases API
-                Dim releaseInfo = Await FetchGitHubReleaseInfoAsync(settings.UseBetaChannel)
-                If releaseInfo IsNot Nothing Then
-                    Dim remoteVersion = releaseInfo.Version
-                    Dim downloadUrl = releaseInfo.DownloadUrl
-
-                    Log($"GitHub Release check: Current={Constants.AppVersion}, Remote={remoteVersion}")
-
-                    If IsNewerVersion(remoteVersion, Constants.AppVersion) Then
-                        If Not String.IsNullOrEmpty(downloadUrl) Then
-                            Await PerformUpdateFromGitHubAsync(releaseInfo, installDir, settings, isManualCheck:=force)
-                            Return
-                        Else
-                            Log("GitHub release found but no ZIP asset attached.")
-                            If force Then
-                                Dim noAssetMsg = If(loc IsNot Nothing,
-                                    loc.Get("update_no_asset"),
-                                    "Nessun pacchetto di aggiornamento valido allegato alla versione remota.")
-                                Dim noAssetTitle = If(loc IsNot Nothing, loc.Get("update_check_failed_title"), "Verifica Aggiornamenti")
-                                ShowMessageBox(noAssetMsg, noAssetTitle, MessageBoxButton.OK, MessageBoxImage.Warning)
-                            End If
-                            Return
-                        End If
-                    ElseIf CleanVersionString(remoteVersion).Equals(CleanVersionString(Constants.AppVersion), StringComparison.OrdinalIgnoreCase) Then
-                        If force Then
-                            Dim msg = If(loc IsNot Nothing,
-                                loc.Get("update_already_latest", New Dictionary(Of String, String) From {{"version", Constants.AppVersion}}),
-                                $"Hai già la versione più recente (v{Constants.AppVersion})!")
-                            Dim title = If(loc IsNot Nothing, loc.Get("update_already_latest_title"), "Aggiornato")
-                            ShowMessageBox(msg, title, MessageBoxButton.OK, MessageBoxImage.Information)
-                        End If
-                        Return
-                    Else
-                        If force Then
-                            Dim msg = If(loc IsNot Nothing,
-                                loc.Get("update_no_new_version", New Dictionary(Of String, String) From {{"remote", remoteVersion}, {"current", Constants.AppVersion}}),
-                                $"La versione remota (v{remoteVersion}) è precedente o uguale a quella corrente (v{Constants.AppVersion}).")
-                            Dim title = If(loc IsNot Nothing, loc.Get("update_no_new_version_title"), "Aggiornamento")
-                            ShowMessageBox(msg, title, MessageBoxButton.OK, MessageBoxImage.Information)
-                        End If
-                        Return
-                    End If
-                Else
-                    Log("GitHub release info could not be fetched or endpoint unreachable.")
-                    If force Then
-                        Dim failMsg = If(loc IsNot Nothing,
-                            loc.Get("update_check_failed_network"),
-                            "Impossibile verificare la presenza di aggiornamenti. Verifica la connessione Internet o riprova più tardi.")
-                        Dim failTitle = If(loc IsNot Nothing, loc.Get("update_check_failed_title"), "Verifica Aggiornamenti")
-                        ShowMessageBox(failMsg, failTitle, MessageBoxButton.OK, MessageBoxImage.Warning)
-                    End If
-                End If
-
-            Catch ex As Exception
-                Log($"GitHub update check error: {ex.Message}")
-                If force Then
-                    Dim failMsg = If(loc IsNot Nothing,
-                        loc.Get("update_check_failed", New Dictionary(Of String, String) From {{"error", ex.Message}}),
-                        "Errore durante la verifica degli aggiornamenti:" & vbCrLf & vbCrLf & ex.Message)
-                    Dim failTitle = If(loc IsNot Nothing, loc.Get("update_check_failed_title"), "Verifica Aggiornamenti")
-                    ShowMessageBox(failMsg, failTitle, MessageBoxButton.OK, MessageBoxImage.Warning)
-                End If
-            End Try
-        Finally
-            Interlocked.Exchange(_isCheckingOrUpdating, 0)
+            If decision.ShouldNotifyUser AndAlso Not String.IsNullOrWhiteSpace(decision.DialogMessage) Then
+                ShowMessageBox(
+                    decision.DialogMessage,
+                    decision.DialogTitle,
+                    MessageBoxButton.OK,
+                    MapDialogImage(decision.DialogSeverity)
+                )
+            End If
+        Catch ex As Exception
+            Log($"GitHub update check error: {ex.Message}")
+            If force Then
+                Dim failMsg = If(loc IsNot Nothing,
+                    loc.Get("update_check_failed", New Dictionary(Of String, String) From {{"error", ex.Message}}),
+                    "Failed to check for updates:" & vbCrLf & vbCrLf & ex.Message)
+                Dim failTitle = If(loc IsNot Nothing, loc.Get("update_check_failed_title"), "Update Check")
+                ShowMessageBox(failMsg, failTitle, MessageBoxButton.OK, MessageBoxImage.Warning)
+            End If
         End Try
     End Function
-
-    Private Class ReleaseInfo
-        Public Property Version As String = String.Empty
-        Public Property DownloadUrl As String = String.Empty
-        Public Property ZipFileName As String = String.Empty
-        Public Property Sha256Url As String = String.Empty
-        Public Property ChecksumAssetUrls As New List(Of String)()
-        Public Property ExpectedSha256 As String = String.Empty
-        Public Property Notes As String = String.Empty
-    End Class
 
     ''' <summary>
     ''' Extracts a valid SHA-256 hash (64 hex characters) paired with the target filename
@@ -361,112 +316,12 @@ Public Class UpdateChecker
     End Function
 
     ''' <summary>
-    ''' Estrae in modo centralizzato e sicuro i metadati di una release (versione, note, url zip e checksum sha256)
-    ''' da un nodo JsonElement proveniente dalle API GitHub Releases.
-    ''' </summary>
-    Private Shared Function ParseRelease(rel As JsonElement) As ReleaseInfo
-        Try
-            Dim prop As JsonElement = Nothing
-            Dim tagName As String = String.Empty
-            If rel.TryGetProperty("tag_name", prop) AndAlso prop.ValueKind = JsonValueKind.String Then
-                tagName = prop.GetString()
-            End If
-            Dim cleanVer = CleanVersionString(tagName)
-
-            Dim notes As String = String.Empty
-            If rel.TryGetProperty("body", prop) AndAlso prop.ValueKind = JsonValueKind.String Then
-                notes = prop.GetString()
-            End If
-
-            Dim assets As New List(Of (Name As String, Url As String))()
-            If rel.TryGetProperty("assets", prop) AndAlso prop.ValueKind = JsonValueKind.Array Then
-                For Each asset In prop.EnumerateArray()
-                    Dim assetProp As JsonElement = Nothing
-                    Dim name As String = String.Empty
-                    Dim assetUrl As String = String.Empty
-
-                    If asset.TryGetProperty("name", assetProp) AndAlso assetProp.ValueKind = JsonValueKind.String Then
-                        name = assetProp.GetString()
-                    End If
-
-                    If asset.TryGetProperty("browser_download_url", assetProp) AndAlso assetProp.ValueKind = JsonValueKind.String Then
-                        assetUrl = assetProp.GetString()
-                    End If
-
-                    assets.Add((name, assetUrl))
-                Next
-            End If
-
-            Dim selectedAssets = UpdateIntegrityPolicy.SelectReleaseAssets(assets)
-            Dim zipUrl = selectedAssets.ZipUrl
-            Dim zipName = selectedAssets.ZipFileName
-            Dim sha256Url = If(selectedAssets.ChecksumAssetUrls.Count > 0, selectedAssets.ChecksumAssetUrls(0), String.Empty)
-
-            Dim expectedHash = ExtractSha256FromText(notes, zipName)
-            Return New ReleaseInfo With {
-                .Version = cleanVer,
-                .DownloadUrl = zipUrl,
-                .ZipFileName = zipName,
-                .Sha256Url = sha256Url,
-                .ChecksumAssetUrls = selectedAssets.ChecksumAssetUrls,
-                .ExpectedSha256 = expectedHash,
-                .Notes = notes
-            }
-        Catch ex As Exception
-            Log($"Error parsing release JSON: {ex.Message}")
-            Return Nothing
-        End Try
-    End Function
-
-    ''' <summary>
-    ''' Recupera le informazioni sull'ultima release pubblicata su GitHub interpellando le API REST.
-    ''' </summary>
-    Private Shared Async Function FetchGitHubReleaseInfoAsync(useBeta As Boolean) As Task(Of ReleaseInfo)
-        Dim apiUrl = If(useBeta, Constants.GitHubReleasesApiUrl, Constants.GitHubLatestReleaseApiUrl)
-        
-        Dim response = Await _httpClient.GetAsync(apiUrl)
-        If Not response.IsSuccessStatusCode Then
-            Log($"GitHub API response code: {response.StatusCode} ({response.ReasonPhrase})")
-            Return Nothing
-        End If
-
-        Dim jsonText = Await response.Content.ReadAsStringAsync()
-        Using doc As JsonDocument = JsonDocument.Parse(jsonText)
-            Dim root = doc.RootElement
-
-            ' Se canale beta, l'endpoint restituisce un array di release:
-            ' Esamina tutte le release disponibili e seleziona quella con la versione SemVer piu' recente
-            If root.ValueKind = JsonValueKind.Array Then
-                Dim newest As ReleaseInfo = Nothing
-                For Each rel In root.EnumerateArray()
-                    Dim info = ParseRelease(rel)
-                    If info IsNot Nothing AndAlso Not String.IsNullOrEmpty(info.DownloadUrl) Then
-                        If newest Is Nothing OrElse IsNewerVersion(info.Version, newest.Version) Then
-                            newest = info
-                        End If
-                    End If
-                Next
-                Return newest
-            ElseIf root.ValueKind = JsonValueKind.Object Then
-                Dim info = ParseRelease(root)
-                If info IsNot Nothing AndAlso Not String.IsNullOrEmpty(info.DownloadUrl) Then
-                    Return info
-                End If
-                Return Nothing
-            Else
-                Log($"Unexpected GitHub API response structure: {root.ValueKind}")
-                Return Nothing
-            End If
-        End Using
-    End Function
-
-    ''' <summary>
     ''' Streams the update ZIP archive from GitHub Releases to disk, verifies SHA-256 integrity (Fail-Closed)
     ''' and optional Authenticode signature, protects active sessions and installation with locks,
     ''' runs awaited obsolete-session cleanup, extracts files, and launches the updater process.
     ''' </summary>
     Private Shared Async Function PerformUpdateFromGitHubAsync(
-        releaseInfo As ReleaseInfo,
+        releaseInfo As UpdateReleaseInfo,
         installDir As String,
         settings As SettingsController,
         Optional isManualCheck As Boolean = False

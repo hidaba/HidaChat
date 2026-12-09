@@ -3,6 +3,17 @@
 [![Italiano](https://img.shields.io/badge/Lingua-Italiano-green.svg)](DONE.it.md)
 [![English](https://img.shields.io/badge/Language-English-blue.svg)](DONE.md)
 
+## 2026-12-09
+
+- [x] **TASK-0094** [Media] Controllo manuale aggiornamenti privo di feedback all'utente su errori di rete o assenza asset e mancato retry all'avvio
+  - Risultato:
+    - Aggiunto `UpdateCheckPolicy.vb` (`UpdateReleaseInfo`, `ReleaseFetchStatus`, `ReleaseFetchResult`, `UpdateCheckOutcome`, `UpdateDialogSeverity`, `UpdateCheckDecision`, `UpdateCheckState` e modulo `UpdateCheckPolicy`) per centralizzare il parsing delle API GitHub Releases, la classificazione degli errori HTTP e di rete/timeout, i messaggi di feedback localizzati e lo stato thread-safe di latch (`_hasChecked` / `_isCheckingOrUpdating`).
+    - Aggiornato `FetchReleaseAsync` per distinguere il rate limit HTTP `403`/`429` (con conversione di `X-RateLimit-Reset` in orario locale quando disponibile), HTTP `404` non trovato, altri errori HTTP, timeout, errori di rete `HttpRequestException`, errori di parsing JSON e release pubblicate prive di asset ZIP (sia su `/releases/latest` sia sulla lista `/releases` del canale beta) anziché restituire `Nothing`.
+    - Aggiornato `UpdateChecker.vb` (`CheckForUpdatesAsync`, `CancelPendingStartupRetry`) per mostrare sempre una `MessageBox` localizzata quando `force = True`, impostare `_hasChecked = True` solo al completamento riuscito della verifica e ritentare automaticamente i controlli all'avvio falliti tramite `NetworkChange.NetworkAvailabilityChanged` e un timer di fallback limitato a 30 secondi (ripulito in `MainWindow.ShutdownCoreAsync`).
+    - Aggiornato `SettingsWindow.xaml.vb` (`BtnCheckUpdates_Click`) per disabilitare il pulsante di verifica durante l'esecuzione del controllo manuale e aggiunte 6 nuove chiavi di localizzazione (`update_check_failed_network_detail`, `update_check_timeout`, `update_check_rate_limited`, `update_check_rate_limited_reset`, `update_check_http_404`, `update_check_http_error`) in tutte e 5 le lingue (`en`, `it`, `fr`, `es`, `de`) in `Localization.vb`.
+    - Collegato `UpdateCheckPolicy.vb` in `Tests/HidaChat.SessionTests.vbproj` e aggiunti i test di regressione e accettazione in `Tests/SessionTests.vb` su `HttpRequestException` offline, timeout, HTTP `403` (con e senza `X-RateLimit-Reset`), HTTP `404`/`502`, release prive di asset ZIP su canale stabile/beta, retry del latch all'avvio, protezione dal rientro concorrente e parità di localizzazione in 5 lingue.
+  - Verifica: Superati `dotnet build WhatsAppVB\HidaChat.vbproj --nologo` (0 avvisi, 0 errori) e `Tests/HidaChat.SessionTests.vbproj` (1655 asserzioni di regressione superate).
+
 ## 2026-12-08
 
 - [x] **TASK-0093** [Media] Verifica SHA-256: falsi mismatch con file multipli, formato nome: hash e fail-open se manca il checksum

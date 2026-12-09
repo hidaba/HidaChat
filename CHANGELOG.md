@@ -5,6 +5,16 @@
 
 ---
 
+## [1.6.6-beta] - 2026-12-09
+
+### Pre-release / Beta — Manual Update Check Diagnostics, Missing-Asset Feedback & Startup Retry Latch Fix
+- **OTA Update Check Error Feedback & Startup Latch (`UpdateCheckPolicy.vb`, `UpdateChecker.vb`, `MainWindow.xaml.vb`, `SettingsWindow.xaml.vb`, `Localization.vb`, `Constants.vb`, `Tests/HidaChat.SessionTests.vbproj`, `Tests/SessionTests.vb` — TASK-0094)**:
+  - **Added** `UpdateCheckPolicy.vb` (`UpdateCheckState`, `UpdateCheckDecision`, `ReleaseFetchResult`, and `UpdateCheckPolicy`) to centralize GitHub Releases API fetching, HTTP and network error classification, localized manual-check feedback decisions, and thread-safe startup check latching.
+  - **Fixed** manual update checks (`force = True`) failing silently or showing generic errors on GitHub API `403`/`429` rate limits (including `X-RateLimit-Reset` local reset time when present), `404` missing releases, HTTP server errors, timeouts, network exceptions, and published releases missing ZIP assets on both stable and beta channels.
+  - **Fixed** the startup latch bug where `_hasChecked = True` was set before completing the update check; `_hasChecked` is now latched only after a successful check, and failed startup checks automatically retry when network connectivity is restored (`NetworkChange.NetworkAvailabilityChanged`) or via a bounded 30-second fallback retry cleaned up on shutdown (`MainWindow.ShutdownCoreAsync`).
+  - **Improved** `SettingsWindow.xaml.vb` (`BtnCheckUpdates_Click`) to disable the check button during execution and added 6 new localized update-check diagnostic keys across all 5 languages (`en`, `it`, `fr`, `es`, `de`) in `Localization.vb`.
+  - **Added** unit and acceptance tests in `Tests/SessionTests.vb` covering offline errors, timeouts, HTTP `403`/`404`/`502`, missing ZIP assets, startup latch retry behavior, concurrent check guarding, and 5-language localization parity (1655 passing assertions).
+
 ## [1.6.5-beta] - 2026-12-08
 
 ### Pre-release / Beta — Fail-Closed OTA SHA-256 Checksum Parsing, Multi-Asset Support & Integrity Enforcement

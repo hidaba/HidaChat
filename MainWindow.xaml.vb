@@ -343,6 +343,7 @@ Public Class MainWindow
         End Try
 
         If _dndTimer IsNot Nothing Then _dndTimer.Stop()
+        UpdateChecker.CancelPendingStartupRetry()
         If _hibernationTimer IsNot Nothing Then
             _hibernationTimer.Stop()
             RemoveHandler _hibernationTimer.Tick, AddressOf CheckTabHibernationTick

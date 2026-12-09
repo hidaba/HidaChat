@@ -3,6 +3,17 @@
 [![English](https://img.shields.io/badge/Language-English-blue.svg)](DONE.md)
 [![Italiano](https://img.shields.io/badge/Lingua-Italiano-green.svg)](DONE.it.md)
 
+## 2026-12-09
+
+- [x] **TASK-0094** [Medium] Manual update check lacks user feedback on network errors or missing assets and startup latch bug
+  - Result:
+    - Added `UpdateCheckPolicy.vb` (`UpdateReleaseInfo`, `ReleaseFetchStatus`, `ReleaseFetchResult`, `UpdateCheckOutcome`, `UpdateDialogSeverity`, `UpdateCheckDecision`, `UpdateCheckState`, and `UpdateCheckPolicy` module) centralizing GitHub Releases API parsing, HTTP status and network/timeout error classification, localized user feedback decisions, and thread-safe latch state (`_hasChecked` / `_isCheckingOrUpdating`).
+    - Updated `FetchReleaseAsync` to distinguish HTTP `403`/`429` rate limits (parsing `X-RateLimit-Reset` to local time when available), HTTP `404` not found, other non-success HTTP status codes, timeouts, `HttpRequestException` network failures, JSON parse errors, and published releases missing ZIP assets (both on `/releases/latest` and on the beta `/releases` list) instead of collapsing them into `Nothing`.
+    - Updated `UpdateChecker.vb` (`CheckForUpdatesAsync`, `CancelPendingStartupRetry`) to display explicit localized `MessageBox` dialogs whenever `force = True`, only mark `_hasChecked = True` after a successful check, and automatically retry failed startup checks via `NetworkChange.NetworkAvailabilityChanged` and a bounded 30-second fallback timer (cleaned up in `MainWindow.ShutdownCoreAsync`).
+    - Updated `SettingsWindow.xaml.vb` (`BtnCheckUpdates_Click`) to disable the check button while the forced check is in flight, and added 6 new localization keys (`update_check_failed_network_detail`, `update_check_timeout`, `update_check_rate_limited`, `update_check_rate_limited_reset`, `update_check_http_404`, `update_check_http_error`) across all 5 languages (`en`, `it`, `fr`, `es`, `de`) in `Localization.vb`.
+    - Linked `UpdateCheckPolicy.vb` in `Tests/HidaChat.SessionTests.vbproj` and added regression and acceptance tests in `Tests/SessionTests.vb` covering offline `HttpRequestException`, timeout, HTTP `403` (with and without `X-RateLimit-Reset`), HTTP `404`/`502`, missing ZIP assets on stable/beta releases, startup latch retry behavior, concurrent re-entry protection, and 5-language localization parity.
+  - Verification: Passed `dotnet build WhatsAppVB\HidaChat.vbproj --nologo` (0 warnings, 0 errors) and `Tests/HidaChat.SessionTests.vbproj` (1655 passing regression assertions).
+
 ## 2026-12-08
 
 - [x] **TASK-0093** [Medium] SHA-256 verification: false mismatches with multiple files, filename:hash format, and fail-open if checksum is missing

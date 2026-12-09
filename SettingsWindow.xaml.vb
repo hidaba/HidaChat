@@ -1020,7 +1020,12 @@ Public Class SettingsWindow
     ''' Triggers a manual check for updates on GitHub Releases.
     ''' </summary>
     Private Async Sub BtnCheckUpdates_Click(sender As Object, e As RoutedEventArgs)
-        Await UpdateChecker.CheckForUpdatesAsync(_settingsController, _accountManager, force:=True)
+        If BtnCheckUpdates IsNot Nothing Then BtnCheckUpdates.IsEnabled = False
+        Try
+            Await UpdateChecker.CheckForUpdatesAsync(_settingsController, _accountManager, force:=True)
+        Finally
+            If BtnCheckUpdates IsNot Nothing Then BtnCheckUpdates.IsEnabled = True
+        End Try
     End Sub
 
     Private Async Sub ChkUseBetaChannel_Changed(sender As Object, e As RoutedEventArgs)

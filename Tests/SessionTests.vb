@@ -437,6 +437,7 @@ Module SessionTests
             Await TestTodo80And84And85Async()
             Await TestUpdateSessionPolicyAsync()
             Await TestUpdateIntegrityPolicyAsync()
+            Await TestUpdateCheckPolicyAsync()
         Finally
             NetworkProfileSync.ReleaseSessionLock("unit")
             Directory.Delete(testRoot, recursive:=True)
@@ -2872,5 +2873,369 @@ Module SessionTests
             Catch
             End Try
         End Try
+    End Function
+
+    Private Async Function TestUpdateCheckPolicyAsync() As Task
+        ' TASK-0094: Manual update check feedback on network/HTTP/missing-asset errors and startup latch retry
+        Dim enLoc = AppLocalizations.CreateForLanguage("en")
+        Dim itLoc = AppLocalizations.CreateForLanguage("it")
+
+        ' 1. Manual check while offline (HttpRequestException) -> Warning dialog, _hasChecked stays False
+        Dim offlineState As New UpdateCheckState()
+        Dim offlineHandler As New MockConnectionProbeHandler(Function(req, ct)
+            Throw New HttpRequestException("No such host is known")
+        End Function)
+        Using offlineClient As New HttpClient(offlineHandler)
+            Dim offlineDecision = Await UpdateCheckPolicy.ExecuteUpdateCheckAsync(
+                state:=offlineState,
+                httpClient:=offlineClient,
+                useBeta:=False,
+                checkForUpdatesEnabled:=True,
+                currentVersion:="1.6.5-beta",
+                force:=True,
+                loc:=enLoc
+            )
+            Check(offlineDecision.Outcome = UpdateCheckOutcome.NetworkError AndAlso
+                  offlineDecision.ShouldNotifyUser AndAlso
+                  offlineDecision.DialogSeverity = UpdateDialogSeverity.Warning AndAlso
+                  offlineDecision.DialogMessage.Contains("No such host is known") AndAlso
+                  Not offlineDecision.CheckSucceeded AndAlso
+                  Not offlineState.HasChecked,
+                  "Manual update check while offline displays informative dialog and does not latch _hasChecked")
+        End Using
+
+        ' 2. Manual check timeout -> Timeout Warning dialog, _hasChecked stays False
+        Dim timeoutState As New UpdateCheckState()
+        Dim timeoutHandler As New MockConnectionProbeHandler(Async Function(req, ct)
+            Await Task.Delay(TimeSpan.FromSeconds(5), ct)
+            Return New HttpResponseMessage(HttpStatusCode.OK)
+        End Function)
+        Using timeoutClient As New HttpClient(timeoutHandler) With {.Timeout = TimeSpan.FromMilliseconds(80)}
+            Dim timeoutDecision = Await UpdateCheckPolicy.ExecuteUpdateCheckAsync(
+                state:=timeoutState,
+                httpClient:=timeoutClient,
+                useBeta:=False,
+                checkForUpdatesEnabled:=True,
+                currentVersion:="1.6.5-beta",
+                force:=True,
+                loc:=enLoc
+            )
+            Check(timeoutDecision.Outcome = UpdateCheckOutcome.Timeout AndAlso
+                  timeoutDecision.ShouldNotifyUser AndAlso
+                  timeoutDecision.DialogSeverity = UpdateDialogSeverity.Warning AndAlso
+                  Not String.IsNullOrWhiteSpace(timeoutDecision.DialogMessage) AndAlso
+                  Not timeoutState.HasChecked,
+                  "Manual update check timeout displays informative dialog and does not latch _hasChecked")
+        End Using
+
+        ' 3. Manual check with GitHub 403 rate limit (with and without X-RateLimit-Reset header)
+        Dim rateState As New UpdateCheckState()
+        Dim resetEpoch = DateTimeOffset.UtcNow.AddMinutes(30).ToUnixTimeSeconds()
+        Dim expectedResetLocal = DateTimeOffset.FromUnixTimeSeconds(resetEpoch).ToLocalTime().ToString("HH:mm")
+        Dim handler403Reset As New MockConnectionProbeHandler(Function(req, ct)
+            Dim resp As New HttpResponseMessage(HttpStatusCode.Forbidden) With {.ReasonPhrase = "rate limit exceeded"}
+            resp.Headers.TryAddWithoutValidation("X-RateLimit-Remaining", "0")
+            resp.Headers.TryAddWithoutValidation("X-RateLimit-Reset", resetEpoch.ToString())
+            Return Task.FromResult(resp)
+        End Function)
+        Using client403Reset As New HttpClient(handler403Reset)
+            Dim decision403 = Await UpdateCheckPolicy.ExecuteUpdateCheckAsync(
+                state:=rateState,
+                httpClient:=client403Reset,
+                useBeta:=True,
+                checkForUpdatesEnabled:=True,
+                currentVersion:="1.6.5-beta",
+                force:=True,
+                loc:=enLoc
+            )
+            Check(decision403.Outcome = UpdateCheckOutcome.RateLimited AndAlso
+                  decision403.HttpStatusCode = 403 AndAlso
+                  decision403.ShouldNotifyUser AndAlso
+                  decision403.DialogSeverity = UpdateDialogSeverity.Warning AndAlso
+                  decision403.DialogMessage.Contains("403") AndAlso
+                  decision403.DialogMessage.Contains(expectedResetLocal) AndAlso
+                  Not rateState.HasChecked,
+                  "Manual check on GitHub 403 with X-RateLimit-Reset shows rate limit dialog with local reset time")
+        End Using
+
+        Dim handler403Bare As New MockConnectionProbeHandler(Function(req, ct)
+            Return Task.FromResult(New HttpResponseMessage(HttpStatusCode.Forbidden))
+        End Function)
+        Using client403Bare As New HttpClient(handler403Bare)
+            Dim decision403Bare = Await UpdateCheckPolicy.ExecuteUpdateCheckAsync(
+                state:=New UpdateCheckState(),
+                httpClient:=client403Bare,
+                useBeta:=False,
+                checkForUpdatesEnabled:=True,
+                currentVersion:="1.6.5-beta",
+                force:=True,
+                loc:=itLoc
+            )
+            Check(decision403Bare.Outcome = UpdateCheckOutcome.RateLimited AndAlso
+                  decision403Bare.ShouldNotifyUser AndAlso
+                  decision403Bare.DialogMessage.Contains("403") AndAlso
+                  decision403Bare.DialogMessage.Contains("60"),
+                  "Manual check on bare GitHub 403 shows localized rate-limit dialog")
+        End Using
+
+        ' 4. Manual check with HTTP 404 and HTTP 502 errors
+        Dim handler404 As New MockConnectionProbeHandler(Function(req, ct)
+            Return Task.FromResult(New HttpResponseMessage(HttpStatusCode.NotFound))
+        End Function)
+        Using client404 As New HttpClient(handler404)
+            Dim decision404 = Await UpdateCheckPolicy.ExecuteUpdateCheckAsync(
+                state:=New UpdateCheckState(),
+                httpClient:=client404,
+                useBeta:=False,
+                checkForUpdatesEnabled:=True,
+                currentVersion:="1.6.5-beta",
+                force:=True,
+                loc:=enLoc
+            )
+            Check(decision404.Outcome = UpdateCheckOutcome.NotFound AndAlso
+                  decision404.ShouldNotifyUser AndAlso
+                  decision404.DialogMessage.Contains("404"),
+                  "Manual check on HTTP 404 shows localized not-found dialog")
+        End Using
+
+        Dim handler502 As New MockConnectionProbeHandler(Function(req, ct)
+            Return Task.FromResult(New HttpResponseMessage(HttpStatusCode.BadGateway) With {.ReasonPhrase = "Bad Gateway"})
+        End Function)
+        Using client502 As New HttpClient(handler502)
+            Dim decision502 = Await UpdateCheckPolicy.ExecuteUpdateCheckAsync(
+                state:=New UpdateCheckState(),
+                httpClient:=client502,
+                useBeta:=False,
+                checkForUpdatesEnabled:=True,
+                currentVersion:="1.6.5-beta",
+                force:=True,
+                loc:=enLoc
+            )
+            Check(decision502.Outcome = UpdateCheckOutcome.HttpError AndAlso
+                  decision502.ShouldNotifyUser AndAlso
+                  decision502.DialogMessage.Contains("502"),
+                  "Manual check on HTTP 502 shows localized HTTP error dialog")
+        End Using
+
+        ' 5. Manual check when release exists without ZIP asset (stable object & beta array)
+        Dim noAssetStableJson = "{""tag_name"":""v1.7.0"",""body"":""Release notes"",""assets"":[{""name"":""README.txt"",""browser_download_url"":""https://example.test/README.txt""}]}"
+        Dim handlerNoAssetStable As New MockConnectionProbeHandler(Function(req, ct)
+            Return Task.FromResult(New HttpResponseMessage(HttpStatusCode.OK) With {
+                .Content = New StringContent(noAssetStableJson, System.Text.Encoding.UTF8, "application/json")
+            })
+        End Function)
+        Using clientNoAssetStable As New HttpClient(handlerNoAssetStable)
+            Dim noAssetState As New UpdateCheckState()
+            Dim decisionNoAsset = Await UpdateCheckPolicy.ExecuteUpdateCheckAsync(
+                state:=noAssetState,
+                httpClient:=clientNoAssetStable,
+                useBeta:=False,
+                checkForUpdatesEnabled:=True,
+                currentVersion:="1.6.5-beta",
+                force:=True,
+                loc:=enLoc
+            )
+            Check(decisionNoAsset.Outcome = UpdateCheckOutcome.NoZipAsset AndAlso
+                  decisionNoAsset.ShouldNotifyUser AndAlso
+                  decisionNoAsset.DialogSeverity = UpdateDialogSeverity.Warning AndAlso
+                  decisionNoAsset.DialogMessage = enLoc.Get("update_no_asset") AndAlso
+                  Not noAssetState.HasChecked,
+                  "Manual check on stable release without ZIP asset shows update_no_asset dialog")
+        End Using
+
+        Dim noAssetBetaJson = "[{""tag_name"":""v1.6.6-beta"",""assets"":[]},{""tag_name"":""v1.6.5-beta"",""assets"":[{""name"":""HidaChat-v1.6.5-beta.zip"",""browser_download_url"":""https://example.test/HidaChat-v1.6.5-beta.zip""}]}]"
+        Dim handlerNoAssetBeta As New MockConnectionProbeHandler(Function(req, ct)
+            Return Task.FromResult(New HttpResponseMessage(HttpStatusCode.OK) With {
+                .Content = New StringContent(noAssetBetaJson, System.Text.Encoding.UTF8, "application/json")
+            })
+        End Function)
+        Using clientNoAssetBeta As New HttpClient(handlerNoAssetBeta)
+            Dim decisionNoAssetBeta = Await UpdateCheckPolicy.ExecuteUpdateCheckAsync(
+                state:=New UpdateCheckState(),
+                httpClient:=clientNoAssetBeta,
+                useBeta:=True,
+                checkForUpdatesEnabled:=True,
+                currentVersion:="1.6.5-beta",
+                force:=True,
+                loc:=enLoc
+            )
+            Check(decisionNoAssetBeta.Outcome = UpdateCheckOutcome.NoZipAsset AndAlso
+                  decisionNoAssetBeta.ShouldNotifyUser AndAlso
+                  decisionNoAssetBeta.DialogMessage = enLoc.Get("update_no_asset"),
+                  "Manual check on beta channel detects newer release missing ZIP asset instead of reporting UpToDate")
+        End Using
+
+        ' 6. Startup latch bug acceptance test: initial offline startup does not latch; retry succeeds & latches
+        Dim startupState As New UpdateCheckState()
+        Dim attemptCount As Integer = 0
+        Dim updateCallbackTriggered As Boolean = False
+        Dim startupHandler As New MockConnectionProbeHandler(Function(req, ct)
+            attemptCount += 1
+            If attemptCount = 1 Then
+                Throw New HttpRequestException("Temporary network outage at startup")
+            End If
+            Dim okJson = "{""tag_name"":""v1.6.6-beta"",""body"":"""",""assets"":[{""name"":""HidaChat-v1.6.6-beta.zip"",""browser_download_url"":""https://example.test/HidaChat-v1.6.6-beta.zip""}]}"
+            Return Task.FromResult(New HttpResponseMessage(HttpStatusCode.OK) With {
+                .Content = New StringContent(okJson, System.Text.Encoding.UTF8, "application/json")
+            })
+        End Function)
+
+        Using startupClient As New HttpClient(startupHandler)
+            ' Disabled auto-check does not latch _hasChecked
+            Dim disabledDecision = Await UpdateCheckPolicy.ExecuteUpdateCheckAsync(
+                state:=startupState,
+                httpClient:=startupClient,
+                useBeta:=False,
+                checkForUpdatesEnabled:=False,
+                currentVersion:="1.6.5-beta",
+                force:=False,
+                loc:=enLoc
+            )
+            Check(disabledDecision.Outcome = UpdateCheckOutcome.SkippedDisabled AndAlso
+                  Not startupState.HasChecked AndAlso
+                  attemptCount = 0,
+                  "Disabled startup check skips HTTP request without latching _hasChecked")
+
+            ' First startup attempt fails due to offline state -> silent, not latched, schedules retry
+            Dim firstStartup = Await UpdateCheckPolicy.ExecuteUpdateCheckAsync(
+                state:=startupState,
+                httpClient:=startupClient,
+                useBeta:=False,
+                checkForUpdatesEnabled:=True,
+                currentVersion:="1.6.5-beta",
+                force:=False,
+                loc:=enLoc
+            )
+            Check(firstStartup.Outcome = UpdateCheckOutcome.NetworkError AndAlso
+                  Not firstStartup.ShouldNotifyUser AndAlso
+                  firstStartup.ShouldScheduleStartupRetry AndAlso
+                  Not startupState.HasChecked AndAlso
+                  attemptCount = 1,
+                  "Failed startup check stays silent, does not latch _hasChecked, and requests retry")
+
+            ' Second startup attempt (network restored) succeeds and latches _hasChecked
+            Dim retryStartup = Await UpdateCheckPolicy.ExecuteUpdateCheckAsync(
+                state:=startupState,
+                httpClient:=startupClient,
+                useBeta:=False,
+                checkForUpdatesEnabled:=True,
+                currentVersion:="1.6.5-beta",
+                force:=False,
+                loc:=enLoc,
+                onUpdateAvailableAsync:=Function(rel)
+                                             updateCallbackTriggered = True
+                                             Return Task.CompletedTask
+                                         End Function
+            )
+            Check(retryStartup.Outcome = UpdateCheckOutcome.UpdateAvailable AndAlso
+                  retryStartup.CheckSucceeded AndAlso
+                  updateCallbackTriggered AndAlso
+                  startupState.HasChecked AndAlso
+                  Not retryStartup.ShouldScheduleStartupRetry AndAlso
+                  attemptCount = 2,
+                  "Startup check retries successfully after transient failure and latches _hasChecked")
+
+            ' Third startup attempt short-circuits due to latch without extra HTTP request
+            Dim thirdStartup = Await UpdateCheckPolicy.ExecuteUpdateCheckAsync(
+                state:=startupState,
+                httpClient:=startupClient,
+                useBeta:=False,
+                checkForUpdatesEnabled:=True,
+                currentVersion:="1.6.6-beta",
+                force:=False,
+                loc:=enLoc
+            )
+            Check(thirdStartup.Outcome = UpdateCheckOutcome.SkippedAlreadyChecked AndAlso
+                  attemptCount = 2,
+                  "Completed startup check prevents redundant automatic re-checks")
+
+            ' Manual check (force:=True) still executes even after _hasChecked = True
+            Dim forcedAfterLatch = Await UpdateCheckPolicy.ExecuteUpdateCheckAsync(
+                state:=startupState,
+                httpClient:=startupClient,
+                useBeta:=False,
+                checkForUpdatesEnabled:=True,
+                currentVersion:="1.6.6-beta",
+                force:=True,
+                loc:=enLoc
+            )
+            Check(forcedAfterLatch.Outcome = UpdateCheckOutcome.UpToDate AndAlso
+                  forcedAfterLatch.ShouldNotifyUser AndAlso
+                  attemptCount = 3,
+                  "Manual check bypasses startup latch and reports up-to-date status")
+        End Using
+
+        ' 7. Concurrent update check guard returns SkippedBusy with localized dialog for force:=True
+        Dim busyState As New UpdateCheckState()
+        Dim enteredCallbackTcs As New TaskCompletionSource(Of Boolean)(TaskCreationOptions.RunContinuationsAsynchronously)
+        Dim releaseCallbackTcs As New TaskCompletionSource(Of Boolean)(TaskCreationOptions.RunContinuationsAsynchronously)
+        Dim busyJson = "{""tag_name"":""v1.6.6-beta"",""assets"":[{""name"":""HidaChat-v1.6.6-beta.zip"",""browser_download_url"":""https://example.test/HidaChat-v1.6.6-beta.zip""}]}"
+        Dim busyHandler As New MockConnectionProbeHandler(Function(req, ct)
+            Return Task.FromResult(New HttpResponseMessage(HttpStatusCode.OK) With {
+                .Content = New StringContent(busyJson, System.Text.Encoding.UTF8, "application/json")
+            })
+        End Function)
+        Using busyClient As New HttpClient(busyHandler)
+            Dim primaryTask = UpdateCheckPolicy.ExecuteUpdateCheckAsync(
+                state:=busyState,
+                httpClient:=busyClient,
+                useBeta:=False,
+                checkForUpdatesEnabled:=True,
+                currentVersion:="1.6.5-beta",
+                force:=False,
+                loc:=enLoc,
+                onUpdateAvailableAsync:=Async Function(rel)
+                                             enteredCallbackTcs.TrySetResult(True)
+                                             Await releaseCallbackTcs.Task
+                                         End Function
+            )
+            Await enteredCallbackTcs.Task
+            Dim concurrentManual = Await UpdateCheckPolicy.ExecuteUpdateCheckAsync(
+                state:=busyState,
+                httpClient:=busyClient,
+                useBeta:=False,
+                checkForUpdatesEnabled:=True,
+                currentVersion:="1.6.5-beta",
+                force:=True,
+                loc:=enLoc
+            )
+            Check(concurrentManual.Outcome = UpdateCheckOutcome.SkippedBusy AndAlso
+                  concurrentManual.ShouldNotifyUser AndAlso
+                  concurrentManual.DialogMessage = enLoc.Get("update_already_in_progress"),
+                  "Concurrent manual check while update is active informs user")
+            releaseCallbackTcs.TrySetResult(True)
+            Await primaryTask
+        End Using
+
+        ' 8. 5-language localization parity for all update check error keys
+        Dim updateCheckKeys = {
+            "update_check_failed_title",
+            "update_check_failed_network",
+            "update_check_failed_network_detail",
+            "update_check_timeout",
+            "update_check_rate_limited",
+            "update_check_rate_limited_reset",
+            "update_check_http_404",
+            "update_check_http_error",
+            "update_no_asset"
+        }
+        For Each lang In {"en", "it", "fr", "es", "de"}
+            Dim locObj = AppLocalizations.CreateForLanguage(lang)
+            For Each uKey In updateCheckKeys
+                Dim val = locObj.Get(uKey)
+                Check(Not String.IsNullOrWhiteSpace(val) AndAlso val <> uKey,
+                      $"Update check key '{uKey}' localized in '{lang}'")
+            Next
+            Check(locObj.Get("update_check_failed_network_detail").Contains("{error}"),
+                  $"update_check_failed_network_detail preserves {{error}} placeholder in '{lang}'")
+            Check(locObj.Get("update_check_rate_limited").Contains("{code}"),
+                  $"update_check_rate_limited preserves {{code}} placeholder in '{lang}'")
+            Check(locObj.Get("update_check_rate_limited_reset").Contains("{code}") AndAlso
+                  locObj.Get("update_check_rate_limited_reset").Contains("{resetTime}"),
+                  $"update_check_rate_limited_reset preserves placeholders in '{lang}'")
+            Check(locObj.Get("update_check_http_error").Contains("{code}") AndAlso
+                  locObj.Get("update_check_http_error").Contains("{reason}"),
+                  $"update_check_http_error preserves placeholders in '{lang}'")
+        Next
     End Function
 End Module

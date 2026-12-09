@@ -5,6 +5,16 @@
 
 ---
 
+## [1.6.6-beta] - 2026-12-09
+
+### Pre-release / Beta — Diagnostica Controllo Manuale Aggiornamenti, Segnalazione Asset Mancanti e Fix Latch All'Avvio
+- **Feedback Errori Controllo Aggiornamenti OTA e Latch All'Avvio (`UpdateCheckPolicy.vb`, `UpdateChecker.vb`, `MainWindow.xaml.vb`, `SettingsWindow.xaml.vb`, `Localization.vb`, `Constants.vb`, `Tests/HidaChat.SessionTests.vbproj`, `Tests/SessionTests.vb` — TASK-0094)**:
+  - **Aggiunto** `UpdateCheckPolicy.vb` (`UpdateCheckState`, `UpdateCheckDecision`, `ReleaseFetchResult` e `UpdateCheckPolicy`) per centralizzare l'interrogazione delle API GitHub Releases, la classificazione degli errori HTTP e di rete, le decisioni di feedback localizzato per il controllo manuale e la gestione thread-safe del latch di avvio.
+  - **Corretto** il controllo manuale degli aggiornamenti (`force = True`) che risultava silenzioso o generico su rate limit GitHub API `403`/`429` (includendo l'orario locale di reset da `X-RateLimit-Reset` quando presente), errori `404`, errori HTTP del server, timeout, eccezioni di rete e release pubblicate prive di asset ZIP su entrambi i canali stabile e beta.
+  - **Corretto** il bug di latch all'avvio in cui `_hasChecked = True` veniva impostato prima del completamento della verifica; ora `_hasChecked` viene attivato solo dopo una verifica riuscita, e i controlli falliti all'avvio vengono ritentati automaticamente al ripristino della connettività (`NetworkChange.NetworkAvailabilityChanged`) o tramite un retry limitato a 30 secondi ripulito alla chiusura (`MainWindow.ShutdownCoreAsync`).
+  - **Migliorato** `SettingsWindow.xaml.vb` (`BtnCheckUpdates_Click`) disabilitando il pulsante di verifica durante l'esecuzione e aggiunte 6 nuove chiavi diagnostiche localizzate in tutte e 5 le lingue (`en`, `it`, `fr`, `es`, `de`) in `Localization.vb`.
+  - **Aggiunto** test unitari e di accettazione in `Tests/SessionTests.vb` su errori offline, timeout, HTTP `403`/`404`/`502`, asset ZIP mancanti, comportamento del latch e retry all'avvio, protezione dalla concorrenza e parità di localizzazione in 5 lingue (1655 asserzioni superate).
+
 ## [1.6.5-beta] - 2026-12-08
 
 ### Pre-release / Beta — Verifica SHA-256 OTA Fail-Closed, Supporto File Multipli e Controllo Integrità

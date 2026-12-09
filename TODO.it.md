@@ -38,17 +38,6 @@
 
 ## Aggiornamenti OTA e Ciclo di Vita
 
-- [ ] **TASK-0094** [Media] Controllo manuale aggiornamenti privo di feedback all'utente su errori di rete o assenza asset e mancato retry all'avvio
-  - **File**: `UpdateChecker.vb` (metodi `CheckForUpdatesAsync`, `FetchGitHubReleaseInfoAsync`)
-  - **Problema / Esigenza**:
-    1. Quando l'utente preme esplicitamente "Verifica aggiornamenti" (`force = True`), errori di rete, limitazioni rate limit 403 di GitHub (60 richieste/ora non autenticate) o release senza asset ZIP terminano con un semplice `Debug.WriteLine`. L'utente non riceve alcun feedback visivo e il pulsante sembra non funzionare.
-    2. La variabile `_hasChecked = True` viene impostata prima del controllo: se all'avvio si verifica un errore temporaneo di rete, il controllo viene marcato come già eseguito e non viene più ritentato fino al riavvio dell'applicazione.
-  - **Fix da implementare**:
-    - Quando `force = True`, mostrare sempre una MessageBox localizzata in caso di errore di connessione, risposta HTTP 403/404 da GitHub o release priva di asset ZIP.
-    - Impostare `_hasChecked = True` solo ad avvenuto completamento con successo del controllo, o reimpostarla a `False` in caso di errore di rete all'avvio per consentire successivi tentativi.
-  - **Test di accettazione**: Eseguire il controllo manuale da disconnessi o simulando risposta 403: verificare la comparsa della MessageBox informativa. Verificare che l'assenza iniziale di rete consenta il successivo retry del controllo.
-  - **Priorità**: P2 (Gravità media) | **Impatto**: Medio | **Sforzo**: Basso
-
 - [ ] **TASK-0095** [Media] Confronto errato delle versioni pre-release/beta e selezione della release remota
   - **File**: `UpdateChecker.vb` (metodi `ComparePrerelease`, `IsNewerVersion`, `FetchGitHubReleaseInfoAsync`)
   - **Problema / Esigenza**:

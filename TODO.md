@@ -38,17 +38,6 @@
 
 ## OTA Updates & Lifecycle
 
-- [ ] **TASK-0094** [Medium] Manual update check lacks user feedback on network errors or missing assets and startup latch bug
-  - **File**: `UpdateChecker.vb` (`CheckForUpdatesAsync`, `FetchGitHubReleaseInfoAsync` methods)
-  - **Problem / Need**:
-    1. When user explicitly clicks "Check for Updates" (`force = True`), network connectivity errors, GitHub API 403 rate limits (60 unauthenticated requests/hr), or releases without zip assets only log to `Debug.WriteLine`. The user sees no feedback and the button appears non-functional.
-    2. `_hasChecked = True` is set before executing the check: if a transient network failure occurs during application startup, update checking is latched and never retried until application restart.
-  - **Fix to Implement**:
-    - When `force = True`, display an explicit localized dialog for network exceptions, HTTP errors (403 rate limit, 404), or releases lacking zip assets.
-    - Only set `_hasChecked = True` upon successful check completion, or reset `_hasChecked = False` on failure so startup checks can be retried.
-  - **Acceptance Test**: Trigger manual check while offline or simulate GitHub 403 response: verify an informative MessageBox appears. Verify startup check retries if initial network connection was down.
-  - **Priority**: P2 (Medium severity) | **Impact**: Medium | **Effort**: Low
-
 - [ ] **TASK-0095** [Medium] Flawed pre-release/beta version comparison and remote release selection
   - **File**: `UpdateChecker.vb` (`ComparePrerelease`, `IsNewerVersion`, `FetchGitHubReleaseInfoAsync` methods)
   - **Problem / Need**:
