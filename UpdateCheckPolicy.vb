@@ -3,6 +3,7 @@ Option Strict On
 
 Imports System
 Imports System.Collections.Generic
+Imports System.Globalization
 Imports System.Net
 Imports System.Net.Http
 Imports System.Text.Json
@@ -20,6 +21,8 @@ Public NotInheritable Class UpdateReleaseInfo
     Public Property ChecksumAssetUrls As New List(Of String)()
     Public Property ExpectedSha256 As String = String.Empty
     Public Property Notes As String = String.Empty
+    Public Property IsDraft As Boolean = False
+    Public Property IsPrerelease As Boolean = False
 End Class
 
 ''' <summary>
@@ -134,8 +137,17 @@ Public NotInheritable Class UpdateCheckState
 End Class
 
 ''' <summary>
-''' Centralizes SemVer comparison, GitHub Releases API parsing, HTTP/network error classification,
-''' localized feedback formatting, and startup latch state management (TASK-0094).
+''' Parsed semantic version components (numeric core parts, optional pre-release, and optional build metadata).
+''' </summary>
+Public Structure ParsedSemVer
+    Public BaseParts As Integer()
+    Public Prerelease As String
+    Public BuildMetadata As String
+End Structure
+
+''' <summary>
+''' Centralizes SemVer 2.0 comparison, GitHub Releases API parsing, HTTP/network error classification,
+''' localized feedback formatting, and startup latch state management (TASK-0094, TASK-0095).
 ''' </summary>
 Public Module UpdateCheckPolicy
 
@@ -151,99 +163,197 @@ Public Module UpdateCheckPolicy
         Return clean
     End Function
 
+    Private Function StripBuildMetadata(verOrPre As String) As String
+        If String.IsNullOrEmpty(verOrPre) Then Return String.Empty
+        Dim plusIdx = verOrPre.IndexOf("+"c)
+        If plusIdx >= 0 Then
+            Return verOrPre.Substring(0, plusIdx).Trim()
+        End If
+        Return verOrPre.Trim()
+    End Function
+
+    Private Function IsAllDigits(value As String) As Boolean
+        If String.IsNullOrEmpty(value) Then Return False
+        For Each ch As Char In value
+            If ch < "0"c OrElse ch > "9"c Then Return False
+        Next
+        Return True
+    End Function
+
+    Private Function CompareNumericSegments(numA As String, numB As String) As Integer
+        Dim valA As Integer
+        Dim valB As Integer
+        If Integer.TryParse(numA, NumberStyles.None, CultureInfo.InvariantCulture, valA) AndAlso
+           Integer.TryParse(numB, NumberStyles.None, CultureInfo.InvariantCulture, valB) Then
+            Return valA.CompareTo(valB)
+        End If
+
+        Dim normA = numA.TrimStart("0"c)
+        Dim normB = numB.TrimStart("0"c)
+        If normA.Length = 0 Then normA = "0"
+        If normB.Length = 0 Then normB = "0"
+
+        If normA.Length <> normB.Length Then
+            Return normA.Length.CompareTo(normB.Length)
+        End If
+        Return String.CompareOrdinal(normA, normB)
+    End Function
+
     ''' <summary>
-    ''' Compares two SemVer pre-release identifiers/suffixes (e.g. "beta2" vs "beta10", "beta.1" vs "beta.2").
+    ''' Parses a SemVer-compatible version string into numeric core parts, pre-release suffix, and build metadata.
+    ''' </summary>
+    Public Function TryParseSemVer(verStr As String, ByRef parsed As ParsedSemVer) As Boolean
+        parsed = Nothing
+        Dim clean = CleanVersionString(verStr)
+        If String.IsNullOrEmpty(clean) Then Return False
+
+        Dim plusIdx = clean.IndexOf("+"c)
+        Dim coreAndPre = If(plusIdx >= 0, clean.Substring(0, plusIdx).Trim(), clean)
+        Dim buildMeta = If(plusIdx >= 0, clean.Substring(plusIdx + 1).Trim(), String.Empty)
+
+        Dim dashIdx = coreAndPre.IndexOf("-"c)
+        Dim baseStr = If(dashIdx >= 0, coreAndPre.Substring(0, dashIdx).Trim(), coreAndPre)
+        Dim preStr = If(dashIdx >= 0, coreAndPre.Substring(dashIdx + 1).Trim(), String.Empty)
+
+        If String.IsNullOrEmpty(baseStr) Then Return False
+        If dashIdx >= 0 AndAlso String.IsNullOrEmpty(preStr) Then Return False
+
+        Dim rawParts = baseStr.Split("."c)
+        Dim baseParts(rawParts.Length - 1) As Integer
+        For i As Integer = 0 To rawParts.Length - 1
+            Dim part = rawParts(i).Trim()
+            If String.IsNullOrEmpty(part) Then Return False
+            Dim parsedPart As Integer
+            If Not Integer.TryParse(part, NumberStyles.None, CultureInfo.InvariantCulture, parsedPart) Then
+                Return False
+            End If
+            baseParts(i) = parsedPart
+        Next
+
+        parsed = New ParsedSemVer With {
+            .BaseParts = baseParts,
+            .Prerelease = preStr,
+            .BuildMetadata = buildMeta
+        }
+        Return True
+    End Function
+
+    ''' <summary>
+    ''' Compares two SemVer 2.0 pre-release suffixes (e.g. "beta2" vs "beta10", "beta.2" vs "beta.10", "2" vs "1a").
+    ''' Dot-separated identifiers follow SemVer 2.0 precedence rules, while alphanumeric identifiers compare
+    ''' embedded digit segments numerically so "beta10" orders after "beta9".
     ''' </summary>
     Public Function ComparePrerelease(preA As String, preB As String) As Integer
-        If String.Equals(preA, preB, StringComparison.OrdinalIgnoreCase) Then Return 0
-        If String.IsNullOrEmpty(preA) AndAlso Not String.IsNullOrEmpty(preB) Then Return 1
-        If Not String.IsNullOrEmpty(preA) AndAlso String.IsNullOrEmpty(preB) Then Return -1
+        Dim cleanA = StripBuildMetadata(preA)
+        Dim cleanB = StripBuildMetadata(preB)
 
-        Dim matchesA = Regex.Matches(preA, "\d+|[^\d\.\-_+]+")
-        Dim matchesB = Regex.Matches(preB, "\d+|[^\d\.\-_+]+")
+        If String.Equals(cleanA, cleanB, StringComparison.OrdinalIgnoreCase) Then Return 0
+        If String.IsNullOrEmpty(cleanA) AndAlso Not String.IsNullOrEmpty(cleanB) Then Return 1
+        If Not String.IsNullOrEmpty(cleanA) AndAlso String.IsNullOrEmpty(cleanB) Then Return -1
 
-        Dim count = Math.Min(matchesA.Count, matchesB.Count)
-        For i As Integer = 0 To count - 1
-            Dim tokenA = matchesA(i).Value
-            Dim tokenB = matchesB(i).Value
+        Dim idsA = cleanA.Split("."c)
+        Dim idsB = cleanB.Split("."c)
+        Dim idCount = Math.Min(idsA.Length, idsB.Length)
 
-            Dim valA As Long
-            Dim valB As Long
-            Dim isNumA = Long.TryParse(tokenA, valA)
-            Dim isNumB = Long.TryParse(tokenB, valB)
+        For i As Integer = 0 To idCount - 1
+            Dim idA = idsA(i)
+            Dim idB = idsB(i)
+
+            If String.Equals(idA, idB, StringComparison.OrdinalIgnoreCase) Then Continue For
+
+            Dim isNumA = IsAllDigits(idA)
+            Dim isNumB = IsAllDigits(idB)
 
             If isNumA AndAlso isNumB Then
-                If valA <> valB Then
-                    Return valA.CompareTo(valB)
-                End If
+                Dim numCmp = CompareNumericSegments(idA, idB)
+                If numCmp <> 0 Then Return numCmp
             ElseIf isNumA AndAlso Not isNumB Then
-                ' Per SemVer 2.0, numeric identifiers always have lower precedence than non-numeric identifiers.
+                ' Per SemVer 2.0 §11.4.3, numeric identifiers always have lower precedence than non-numeric identifiers.
                 Return -1
             ElseIf Not isNumA AndAlso isNumB Then
                 Return 1
             Else
-                Dim cmp = String.Compare(tokenA, tokenB, StringComparison.OrdinalIgnoreCase)
-                If cmp <> 0 Then
-                    Return cmp
+                Dim toksA = Regex.Matches(idA, "\d+|[^\d]+")
+                Dim toksB = Regex.Matches(idB, "\d+|[^\d]+")
+                Dim tokCount = Math.Min(toksA.Count, toksB.Count)
+
+                For j As Integer = 0 To tokCount - 1
+                    Dim tokA = toksA(j).Value
+                    Dim tokB = toksB(j).Value
+
+                    Dim tokNumA = IsAllDigits(tokA)
+                    Dim tokNumB = IsAllDigits(tokB)
+
+                    If tokNumA AndAlso tokNumB Then
+                        Dim segCmp = CompareNumericSegments(tokA, tokB)
+                        If segCmp <> 0 Then Return segCmp
+                    ElseIf tokNumA AndAlso Not tokNumB Then
+                        Return -1
+                    ElseIf Not tokNumA AndAlso tokNumB Then
+                        Return 1
+                    Else
+                        Dim alphaCmp = String.Compare(tokA, tokB, StringComparison.OrdinalIgnoreCase)
+                        If alphaCmp <> 0 Then Return alphaCmp
+                    End If
+                Next
+
+                If toksA.Count <> toksB.Count Then
+                    Return toksA.Count.CompareTo(toksB.Count)
                 End If
             End If
         Next
 
-        Return matchesA.Count.CompareTo(matchesB.Count)
+        ' Per SemVer 2.0 §11.4.4, a larger set of pre-release fields has higher precedence if all preceding match.
+        Return idsA.Length.CompareTo(idsB.Length)
     End Function
 
     ''' <summary>
-    ''' Returns True if the remote version is strictly newer than the current version according to SemVer rules.
+    ''' Compares two SemVer version strings ignoring build metadata (+...).
+    ''' Returns True if both versions parse cleanly; comparison is &lt; 0, 0, or &gt; 0.
     ''' </summary>
-    Public Function IsNewerVersion(remote As String, current As String) As Boolean
-        Dim cleanRemote = CleanVersionString(remote)
-        Dim cleanCurrent = CleanVersionString(current)
-
-        If String.IsNullOrEmpty(cleanRemote) OrElse String.IsNullOrEmpty(cleanCurrent) Then
+    Public Function TryCompareVersions(versionA As String, versionB As String, ByRef comparison As Integer) As Boolean
+        comparison = 0
+        Dim parsedA As ParsedSemVer = Nothing
+        Dim parsedB As ParsedSemVer = Nothing
+        If Not TryParseSemVer(versionA, parsedA) OrElse Not TryParseSemVer(versionB, parsedB) Then
             Return False
         End If
 
-        Dim remoteBase As String = cleanRemote
-        Dim remotePre As String = String.Empty
-        Dim remoteDashIdx = cleanRemote.IndexOf("-"c)
-        If remoteDashIdx >= 0 Then
-            remoteBase = cleanRemote.Substring(0, remoteDashIdx)
-            remotePre = cleanRemote.Substring(remoteDashIdx + 1).Trim()
-        End If
-
-        Dim currentBase As String = cleanCurrent
-        Dim currentPre As String = String.Empty
-        Dim currentDashIdx = cleanCurrent.IndexOf("-"c)
-        If currentDashIdx >= 0 Then
-            currentBase = cleanCurrent.Substring(0, currentDashIdx)
-            currentPre = cleanCurrent.Substring(currentDashIdx + 1).Trim()
-        End If
-
-        Dim rParts = remoteBase.Split("."c)
-        Dim cParts = currentBase.Split("."c)
-        Dim maxLen = Math.Max(rParts.Length, cParts.Length)
-
+        Dim maxLen = Math.Max(parsedA.BaseParts.Length, parsedB.BaseParts.Length)
         For i As Integer = 0 To maxLen - 1
-            Dim rVal As Integer = 0
-            Dim cVal As Integer = 0
-            If i < rParts.Length Then Integer.TryParse(rParts(i), rVal)
-            If i < cParts.Length Then Integer.TryParse(cParts(i), cVal)
-
-            If rVal > cVal Then Return True
-            If rVal < cVal Then Return False
+            Dim aVal = If(i < parsedA.BaseParts.Length, parsedA.BaseParts(i), 0)
+            Dim bVal = If(i < parsedB.BaseParts.Length, parsedB.BaseParts(i), 0)
+            If aVal <> bVal Then
+                comparison = aVal.CompareTo(bVal)
+                Return True
+            End If
         Next
 
-        If String.IsNullOrEmpty(remotePre) AndAlso Not String.IsNullOrEmpty(currentPre) Then
-            Return True
-        End If
-        If Not String.IsNullOrEmpty(remotePre) AndAlso String.IsNullOrEmpty(currentPre) Then
-            Return False
-        End If
-        If Not String.IsNullOrEmpty(remotePre) AndAlso Not String.IsNullOrEmpty(currentPre) Then
-            Return ComparePrerelease(remotePre, currentPre) > 0
+        Dim hasPreA = Not String.IsNullOrEmpty(parsedA.Prerelease)
+        Dim hasPreB = Not String.IsNullOrEmpty(parsedB.Prerelease)
+
+        If Not hasPreA AndAlso hasPreB Then
+            comparison = 1
+        ElseIf hasPreA AndAlso Not hasPreB Then
+            comparison = -1
+        ElseIf hasPreA AndAlso hasPreB Then
+            comparison = ComparePrerelease(parsedA.Prerelease, parsedB.Prerelease)
+        Else
+            comparison = 0
         End If
 
-        Return False
+        Return True
+    End Function
+
+    ''' <summary>
+    ''' Returns True if the remote version is strictly newer than the current version according to SemVer 2.0 rules.
+    ''' </summary>
+    Public Function IsNewerVersion(remote As String, current As String) As Boolean
+        Dim cmp As Integer = 0
+        If Not TryCompareVersions(remote, current, cmp) Then
+            Return False
+        End If
+        Return cmp > 0
     End Function
 
     ''' <summary>
@@ -261,6 +371,16 @@ Public Module UpdateCheckPolicy
             Dim notes As String = String.Empty
             If rel.TryGetProperty("body", prop) AndAlso prop.ValueKind = JsonValueKind.String Then
                 notes = If(prop.GetString(), String.Empty)
+            End If
+
+            Dim isDraft As Boolean = False
+            If rel.TryGetProperty("draft", prop) AndAlso (prop.ValueKind = JsonValueKind.True OrElse prop.ValueKind = JsonValueKind.False) Then
+                isDraft = prop.GetBoolean()
+            End If
+
+            Dim isPrerelease As Boolean = False
+            If rel.TryGetProperty("prerelease", prop) AndAlso (prop.ValueKind = JsonValueKind.True OrElse prop.ValueKind = JsonValueKind.False) Then
+                isPrerelease = prop.GetBoolean()
             End If
 
             Dim assets As New List(Of (Name As String, Url As String))()
@@ -295,7 +415,9 @@ Public Module UpdateCheckPolicy
                 .Sha256Url = sha256Url,
                 .ChecksumAssetUrls = selectedAssets.ChecksumAssetUrls,
                 .ExpectedSha256 = expectedHash,
-                .Notes = notes
+                .Notes = notes,
+                .IsDraft = isDraft,
+                .IsPrerelease = isPrerelease
             }
         Catch ex As Exception
             logAction?.Invoke($"Error parsing release JSON: {ex.Message}")
@@ -358,7 +480,13 @@ Public Module UpdateCheckPolicy
 
                         For Each rel In root.EnumerateArray()
                             Dim info = ParseRelease(rel, logAction)
-                            If info Is Nothing Then Continue For
+                            If info Is Nothing OrElse info.IsDraft Then Continue For
+
+                            Dim parsedVer As ParsedSemVer = Nothing
+                            If Not TryParseSemVer(info.Version, parsedVer) Then
+                                logAction?.Invoke($"Skipping GitHub release with non-SemVer tag '{info.Version}'.")
+                                Continue For
+                            End If
 
                             If newestOverall Is Nothing OrElse IsNewerVersion(info.Version, newestOverall.Version) Then
                                 newestOverall = info
@@ -408,6 +536,14 @@ Public Module UpdateCheckPolicy
                             Return New ReleaseFetchResult With {
                                 .Status = ReleaseFetchStatus.ParseError,
                                 .ErrorDetail = "Unable to parse release object from GitHub API response."
+                            }
+                        End If
+
+                        If info.IsDraft Then
+                            Return New ReleaseFetchResult With {
+                                .Status = ReleaseFetchStatus.NotFound,
+                                .HttpStatusCode = 404,
+                                .HttpReasonPhrase = "Latest release is a draft"
                             }
                         End If
 
@@ -683,9 +819,13 @@ Public Module UpdateCheckPolicy
                 Case ReleaseFetchStatus.NoZipAsset
                     Dim noAssetRelease = fetchResult.Release
                     Dim remoteVer = If(noAssetRelease IsNot Nothing, noAssetRelease.Version, String.Empty)
+                    Dim noAssetCmp As Integer = 0
+                    Dim hasValidNoAssetCmp = TryCompareVersions(remoteVer, currentVersion, noAssetCmp)
+                    Dim isEqualNoAsset = (hasValidNoAssetCmp AndAlso noAssetCmp = 0) OrElse
+                                         (Not String.IsNullOrWhiteSpace(remoteVer) AndAlso
+                                          CleanVersionString(remoteVer).Equals(CleanVersionString(currentVersion), StringComparison.OrdinalIgnoreCase))
 
-                    If Not String.IsNullOrWhiteSpace(remoteVer) AndAlso
-                       CleanVersionString(remoteVer).Equals(CleanVersionString(currentVersion), StringComparison.OrdinalIgnoreCase) Then
+                    If isEqualNoAsset Then
                         state.MarkChecked()
                         Return New UpdateCheckDecision With {
                             .Outcome = UpdateCheckOutcome.UpToDate,
@@ -705,7 +845,7 @@ Public Module UpdateCheckPolicy
                             .DialogSeverity = If(force, UpdateDialogSeverity.Information, UpdateDialogSeverity.None),
                             .CheckSucceeded = True
                         }
-                    ElseIf Not String.IsNullOrWhiteSpace(remoteVer) AndAlso Not IsNewerVersion(remoteVer, currentVersion) Then
+                    ElseIf Not String.IsNullOrWhiteSpace(remoteVer) AndAlso ((hasValidNoAssetCmp AndAlso noAssetCmp < 0) OrElse (Not hasValidNoAssetCmp AndAlso Not IsNewerVersion(remoteVer, currentVersion))) Then
                         state.MarkChecked()
                         Return New UpdateCheckDecision With {
                             .Outcome = UpdateCheckOutcome.RemoteOlderOrEqual,
@@ -750,6 +890,11 @@ Public Module UpdateCheckPolicy
 
                     state.MarkChecked()
 
+                    Dim verCmp As Integer = 0
+                    Dim hasValidCmp = TryCompareVersions(remoteVersion, currentVersion, verCmp)
+                    Dim isUpToDate = (hasValidCmp AndAlso verCmp = 0) OrElse
+                                     CleanVersionString(remoteVersion).Equals(CleanVersionString(currentVersion), StringComparison.OrdinalIgnoreCase)
+
                     If IsNewerVersion(remoteVersion, currentVersion) Then
                         If onUpdateAvailableAsync IsNot Nothing Then
                             Await onUpdateAvailableAsync(releaseInfo).ConfigureAwait(False)
@@ -759,7 +904,7 @@ Public Module UpdateCheckPolicy
                             .Release = releaseInfo,
                             .CheckSucceeded = True
                         }
-                    ElseIf CleanVersionString(remoteVersion).Equals(CleanVersionString(currentVersion), StringComparison.OrdinalIgnoreCase) Then
+                    ElseIf isUpToDate Then
                         Return New UpdateCheckDecision With {
                             .Outcome = UpdateCheckOutcome.UpToDate,
                             .Release = releaseInfo,

@@ -38,17 +38,6 @@
 
 ## OTA Updates & Lifecycle
 
-- [ ] **TASK-0095** [Medium] Flawed pre-release/beta version comparison and remote release selection
-  - **File**: `UpdateChecker.vb` (`ComparePrerelease`, `IsNewerVersion`, `FetchGitHubReleaseInfoAsync` methods)
-  - **Problem / Need**:
-    1. Lexicographical comparison `String.Compare("beta10", "beta9")` produces incorrect result `"beta10" < "beta9"` because '1' precedes '9', preventing users on `beta9` from ever seeing `beta10`.
-    2. On beta channel, GitHub API endpoint returns a release list: code selected the first release by date, which may not represent highest semantic version during out-of-order releases or hotfixes.
-  - **Fix to Implement**:
-    - Implement SemVer 2.0-compliant parsing: extract numeric suffixes from pre-release tags, comparing digit segments numerically (`Integer.TryParse`) and alphanumeric segments lexicographically.
-    - On beta channel, parse all API-returned releases containing attached ZIPs and select the one with highest actual semantic version rather than first chronological entry.
-  - **Acceptance Test**: Validate that `v1.2.10-beta` is evaluated as newer than `v1.2.9-beta`. With an out-of-order GitHub release list, verify highest semantic version is selected.
-  - **Priority**: P2 (Medium severity) | **Impact**: Medium | **Effort**: Medium
-
 - [ ] **TASK-0099** [Low] MessageBox dialogs in UpdateChecker.vb hardcoded in Italian instead of multilingual (Localization.vb)
   - **Files**: `UpdateChecker.vb`, `Localization.vb`
   - **Problem / Need**: Several dialogs and warning/error messages in `UpdateChecker.vb` contained fixed Italian strings, ignoring user's chosen application language (EN, IT, FR, ES, DE).

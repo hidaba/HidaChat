@@ -3,6 +3,16 @@
 [![English](https://img.shields.io/badge/Language-English-blue.svg)](DONE.md)
 [![Italiano](https://img.shields.io/badge/Lingua-Italiano-green.svg)](DONE.it.md)
 
+## 2026-12-10
+
+- [x] **TASK-0095** [Medium] Flawed pre-release/beta version comparison and remote release selection
+  - Result:
+    - Hardened `UpdateCheckPolicy.vb` with full SemVer 2.0 parsing and precedence comparison (`ParsedSemVer`, `TryParseSemVer`, `TryCompareVersions`, `CompareNumericSegments`, `ComparePrerelease`, and `IsNewerVersion`, with `UpdateChecker.ComparePrerelease` and `UpdateChecker.IsNewerVersion` delegating cleanly).
+    - Updated `ComparePrerelease` to split pre-release suffixes on dot-separated SemVer 2.0 identifiers, strictly enforce lower precedence for pure numeric identifiers versus non-numeric identifiers (`"2" < "1a"`), compare embedded numeric segments inside alphanumeric identifiers numerically without overflow (`"beta9" < "beta10"`, `"beta-2" < "beta-10"`), and strip `+buildmetadata` when determining precedence (`TryCompareVersions` / `ExecuteUpdateCheckAsync` report `UpToDate` when only build metadata differs).
+    - Updated `ParseRelease` and `FetchReleaseAsync` in `UpdateCheckPolicy.vb` to parse `"draft"` and `"prerelease"` metadata, skip draft releases and non-SemVer tags (`"nightly"`, empty tags), and select the highest semantic version among all beta-channel releases with an attached ZIP asset regardless of chronological order.
+    - Added unit and acceptance tests (`TestSemVerAndBetaSelectionAsync`) in `Tests/SessionTests.vb` validating `v1.2.10-beta` vs `v1.2.9-beta`, `1.2.3-beta10` vs `1.2.3-beta9`, the full SemVer 2.0 precedence chain, numeric vs non-numeric identifiers, overflow-safe large segments, build metadata ignoring, and out-of-order beta GitHub release selection with drafts and non-SemVer tags.
+  - Verification: Passed `dotnet build WhatsAppVB\HidaChat.vbproj --nologo` (0 warnings, 0 errors) and `Tests/HidaChat.SessionTests.vbproj` (1691 passing regression assertions).
+
 ## 2026-12-09
 
 - [x] **TASK-0094** [Medium] Manual update check lacks user feedback on network errors or missing assets and startup latch bug

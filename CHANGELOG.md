@@ -5,6 +5,15 @@
 
 ---
 
+## [1.6.7-beta] - 2026-12-10
+
+### Pre-release / Beta — SemVer 2.0 Pre-release Comparison & Beta Channel Release Selection
+- **SemVer 2.0 Version Parsing & Remote Release Selection (`UpdateCheckPolicy.vb`, `UpdateChecker.vb`, `Constants.vb`, `Tests/SessionTests.vb` — TASK-0095)**:
+  - **Added** `ParsedSemVer`, `TryParseSemVer`, and `TryCompareVersions` in `UpdateCheckPolicy.vb` to parse semantic versions cleanly, ignore `+buildmetadata` in version precedence, and recognize versions differing only by build metadata as `UpToDate`.
+  - **Fixed** `ComparePrerelease` and `IsNewerVersion` to enforce SemVer 2.0 dot-separated identifier rules (numeric identifiers lower than non-numeric identifiers such as `"2" < "1a"`) while comparing embedded numeric segments inside alphanumeric pre-release tags numerically without overflow (`"beta9" < "beta10"`, `v1.2.9-beta < v1.2.10-beta`).
+  - **Improved** `ParseRelease` and `FetchReleaseAsync` to parse `"draft"` and `"prerelease"` metadata, skip draft releases and non-SemVer tags, and select the highest semantic version across all beta-channel releases containing a ZIP asset rather than relying on chronological order.
+  - **Added** unit and acceptance tests in `Tests/SessionTests.vb` covering `v1.2.10-beta` vs `v1.2.9-beta`, `beta10` vs `beta9`, SemVer 2.0 precedence chains, build metadata ignoring, and out-of-order beta release list selection (1691 passing assertions).
+
 ## [1.6.6-beta] - 2026-12-09
 
 ### Pre-release / Beta — Manual Update Check Diagnostics, Missing-Asset Feedback & Startup Retry Latch Fix

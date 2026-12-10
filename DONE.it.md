@@ -3,6 +3,16 @@
 [![Italiano](https://img.shields.io/badge/Lingua-Italiano-green.svg)](DONE.it.md)
 [![English](https://img.shields.io/badge/Language-English-blue.svg)](DONE.md)
 
+## 2026-12-10
+
+- [x] **TASK-0095** [Media] Confronto errato delle versioni pre-release/beta e selezione della release remota
+  - Risultato:
+    - Irrobustito `UpdateCheckPolicy.vb` con parsing e confronto di precedenza conformi a SemVer 2.0 (`ParsedSemVer`, `TryParseSemVer`, `TryCompareVersions`, `CompareNumericSegments`, `ComparePrerelease` e `IsNewerVersion`, con delega da `UpdateChecker.ComparePrerelease` e `UpdateChecker.IsNewerVersion`).
+    - Aggiornato `ComparePrerelease` per suddividere i suffissi di pre-release sugli identificatori SemVer 2.0 separati da punto, applicare rigorosamente la precedenza inferiore agli identificatori puramente numerici rispetto a quelli non numerici (`"2" < "1a"`), confrontare numericamente senza overflow i segmenti numerici incorporati negli identificatori alfanumerici (`"beta9" < "beta10"`, `"beta-2" < "beta-10"`) e ignorare `+buildmetadata` nella precedenza (`TryCompareVersions` / `ExecuteUpdateCheckAsync` segnalano `UpToDate` quando differiscono solo i metadati di build).
+    - Aggiornati `ParseRelease` e `FetchReleaseAsync` in `UpdateCheckPolicy.vb` per leggere i metadati `"draft"` e `"prerelease"`, escludere le bozze e i tag non SemVer (`"nightly"`, tag vuoti) e selezionare la versione semantica più alta tra tutte le release del canale beta dotate di asset ZIP allegato indipendentemente dall'ordine cronologico.
+    - Aggiunti test unitari e di accettazione (`TestSemVerAndBetaSelectionAsync`) in `Tests/SessionTests.vb` per verificare `v1.2.10-beta` vs `v1.2.9-beta`, `1.2.3-beta10` vs `1.2.3-beta9`, la catena completa di precedenza SemVer 2.0, identificatori numerici vs non numerici, segmenti numerici estesi senza overflow, esclusione dei metadati di build e selezione su liste GitHub beta fuori ordine cronologico con bozze e tag non SemVer.
+  - Verifica: Superati `dotnet build WhatsAppVB\HidaChat.vbproj --nologo` (0 avvisi, 0 errori) e `Tests/HidaChat.SessionTests.vbproj` (1691 asserzioni di regressione superate).
+
 ## 2026-12-09
 
 - [x] **TASK-0094** [Media] Controllo manuale aggiornamenti privo di feedback all'utente su errori di rete o assenza asset e mancato retry all'avvio

@@ -438,6 +438,7 @@ Module SessionTests
             Await TestUpdateSessionPolicyAsync()
             Await TestUpdateIntegrityPolicyAsync()
             Await TestUpdateCheckPolicyAsync()
+            Await TestSemVerAndBetaSelectionAsync()
         Finally
             NetworkProfileSync.ReleaseSessionLock("unit")
             Directory.Delete(testRoot, recursive:=True)
@@ -3237,5 +3238,169 @@ Module SessionTests
                   locObj.Get("update_check_http_error").Contains("{reason}"),
                   $"update_check_http_error preserves placeholders in '{lang}'")
         Next
+    End Function
+
+    Private Async Function TestSemVerAndBetaSelectionAsync() As Task
+        ' TASK-0095: SemVer 2.0 pre-release comparison and highest-version beta release selection
+        Dim enLoc = AppLocalizations.CreateForLanguage("en")
+
+        ' 1. Acceptance & numeric suffix comparisons in pre-release tags
+        Check(UpdateCheckPolicy.IsNewerVersion("v1.2.10-beta", "v1.2.9-beta"),
+              "v1.2.10-beta is newer than v1.2.9-beta")
+        Check(Not UpdateCheckPolicy.IsNewerVersion("v1.2.9-beta", "v1.2.10-beta"),
+              "v1.2.9-beta is not newer than v1.2.10-beta")
+        Check(UpdateCheckPolicy.IsNewerVersion("1.2.3-beta10", "1.2.3-beta9"),
+              "1.2.3-beta10 is newer than 1.2.3-beta9 (numeric suffix comparison)")
+        Check(Not UpdateCheckPolicy.IsNewerVersion("1.2.3-beta9", "1.2.3-beta10"),
+              "1.2.3-beta9 is not newer than 1.2.3-beta10")
+        Check(UpdateCheckPolicy.ComparePrerelease("beta10", "beta9") > 0,
+              "ComparePrerelease orders beta10 > beta9")
+        Check(UpdateCheckPolicy.ComparePrerelease("beta.10", "beta.2") > 0,
+              "ComparePrerelease orders beta.10 > beta.2")
+        Check(UpdateCheckPolicy.ComparePrerelease("beta-10", "beta-2") > 0,
+              "ComparePrerelease orders beta-10 > beta-2")
+        Check(UpdateCheckPolicy.ComparePrerelease("beta1", "beta") > 0,
+              "ComparePrerelease orders beta1 > beta")
+        Check(UpdateCheckPolicy.ComparePrerelease("beta.1", "beta") > 0,
+              "ComparePrerelease orders beta.1 > beta")
+
+        ' 2. SemVer 2.0 §11.4 precedence chain & numeric vs non-numeric identifiers
+        Dim semverChain = {
+            "1.0.0-alpha",
+            "1.0.0-alpha.1",
+            "1.0.0-alpha.beta",
+            "1.0.0-beta",
+            "1.0.0-beta.2",
+            "1.0.0-beta.11",
+            "1.0.0-rc.1",
+            "1.0.0"
+        }
+        For i As Integer = 0 To semverChain.Length - 2
+            Check(UpdateCheckPolicy.IsNewerVersion(semverChain(i + 1), semverChain(i)),
+                  $"SemVer precedence: {semverChain(i + 1)} > {semverChain(i)}")
+            Check(Not UpdateCheckPolicy.IsNewerVersion(semverChain(i), semverChain(i + 1)),
+                  $"SemVer precedence asymmetry: {semverChain(i)} not > {semverChain(i + 1)}")
+        Next
+
+        ' SemVer 2.0 §11.4.3: numeric identifier ("2") has lower precedence than non-numeric identifier ("1a")
+        Check(UpdateCheckPolicy.ComparePrerelease("2", "1a") < 0,
+              "SemVer 2.0: pure numeric identifier '2' has lower precedence than non-numeric '1a'")
+        Check(UpdateCheckPolicy.IsNewerVersion("1.0.0-1a", "1.0.0-2"),
+              "SemVer 2.0: 1.0.0-1a > 1.0.0-2")
+
+        ' Large integer segments without 32-bit overflow
+        Check(UpdateCheckPolicy.IsNewerVersion("1.0.0-beta.20261210040001", "1.0.0-beta.999999999999"),
+              "Large pre-release numeric segment compares cleanly without overflow")
+
+        ' 3. SemVer 2.0 §10 build metadata (+...) must be ignored in precedence
+        Check(Not UpdateCheckPolicy.IsNewerVersion("v1.2.3+build.1", "v1.2.3"),
+              "Build metadata does not make version newer")
+        Check(Not UpdateCheckPolicy.IsNewerVersion("v1.2.3", "v1.2.3+build-1"),
+              "Hyphen inside build metadata is not treated as pre-release")
+        Check(Not UpdateCheckPolicy.IsNewerVersion("v1.2.3-beta.1+sha.abc", "v1.2.3-beta.1"),
+              "Build metadata on pre-release does not alter precedence")
+        Check(UpdateCheckPolicy.IsNewerVersion("v1.2.4-beta+sha.1", "v1.2.3+sha.999"),
+              "Higher patch pre-release beats lower patch with build metadata")
+
+        Dim eqCmp As Integer = -1
+        Check(UpdateCheckPolicy.TryCompareVersions("v1.2.3+build1", "v1.2.3+build2", eqCmp) AndAlso eqCmp = 0,
+              "TryCompareVersions treats versions differing only by build metadata as equal")
+
+        ' Invalid / non-SemVer tags fail safely
+        Dim invalidParsed As ParsedSemVer = Nothing
+        Check(Not UpdateCheckPolicy.TryParseSemVer("nightly", invalidParsed),
+              "TryParseSemVer rejects non-SemVer tag 'nightly'")
+        Check(Not UpdateCheckPolicy.IsNewerVersion("nightly", "1.2.3"),
+              "IsNewerVersion returns False for non-SemVer tag")
+
+        ' ExecuteUpdateCheckAsync reports UpToDate when only build metadata differs
+        Dim buildMetaJson = "{""tag_name"":""v1.6.6-beta+build.2"",""assets"":[{""name"":""HidaChat-v1.6.6-beta.zip"",""browser_download_url"":""https://example.test/HidaChat-v1.6.6-beta.zip""}]}"
+        Dim buildMetaHandler As New MockConnectionProbeHandler(Function(req, ct)
+            Return Task.FromResult(New HttpResponseMessage(HttpStatusCode.OK) With {
+                .Content = New StringContent(buildMetaJson, System.Text.Encoding.UTF8, "application/json")
+            })
+        End Function)
+        Using buildMetaClient As New HttpClient(buildMetaHandler)
+            Dim buildMetaDecision = Await UpdateCheckPolicy.ExecuteUpdateCheckAsync(
+                state:=New UpdateCheckState(),
+                httpClient:=buildMetaClient,
+                useBeta:=False,
+                checkForUpdatesEnabled:=True,
+                currentVersion:="1.6.6-beta+build.1",
+                force:=True,
+                loc:=enLoc
+            )
+            Check(buildMetaDecision.Outcome = UpdateCheckOutcome.UpToDate,
+                  "Versions differing only in build metadata report UpToDate instead of RemoteOlderOrEqual")
+        End Using
+
+        ' 4. Out-of-order GitHub release list on beta channel selects highest SemVer with ZIP
+        ' Chronological first entry is v1.2.9-beta, followed by non-SemVer 'nightly', draft v1.4.0-beta,
+        ' asset-less v1.3.0-beta, and out-of-order v1.2.10-beta (which must be selected).
+        Dim outOfOrderBetaJson = "[" &
+            "{""tag_name"":""v1.2.9-beta"",""draft"":false,""prerelease"":true,""assets"":[{""name"":""HidaChat-v1.2.9-beta.zip"",""browser_download_url"":""https://example.test/HidaChat-v1.2.9-beta.zip""}]}," &
+            "{""tag_name"":""nightly"",""draft"":false,""prerelease"":true,""assets"":[{""name"":""HidaChat-nightly.zip"",""browser_download_url"":""https://example.test/HidaChat-nightly.zip""}]}," &
+            "{""tag_name"":""v1.4.0-beta"",""draft"":true,""prerelease"":true,""assets"":[{""name"":""HidaChat-v1.4.0-beta.zip"",""browser_download_url"":""https://example.test/HidaChat-v1.4.0-beta.zip""}]}," &
+            "{""tag_name"":""v1.3.0-beta"",""draft"":false,""prerelease"":true,""assets"":[]}," &
+            "{""tag_name"":""v1.2.10-beta"",""draft"":false,""prerelease"":true,""assets"":[{""name"":""HidaChat-v1.2.10-beta.zip"",""browser_download_url"":""https://example.test/HidaChat-v1.2.10-beta.zip""}]}," &
+            "{""tag_name"":""v1.2.8-beta"",""draft"":false,""prerelease"":true,""assets"":[{""name"":""HidaChat-v1.2.8-beta.zip"",""browser_download_url"":""https://example.test/HidaChat-v1.2.8-beta.zip""}]}" &
+            "]"
+        Dim outOfOrderHandler As New MockConnectionProbeHandler(Function(req, ct)
+            Return Task.FromResult(New HttpResponseMessage(HttpStatusCode.OK) With {
+                .Content = New StringContent(outOfOrderBetaJson, System.Text.Encoding.UTF8, "application/json")
+            })
+        End Function)
+        Using outOfOrderClient As New HttpClient(outOfOrderHandler)
+            Dim selectedRelease As UpdateReleaseInfo = Nothing
+            Dim betaDecision = Await UpdateCheckPolicy.ExecuteUpdateCheckAsync(
+                state:=New UpdateCheckState(),
+                httpClient:=outOfOrderClient,
+                useBeta:=True,
+                checkForUpdatesEnabled:=True,
+                currentVersion:="1.2.9-beta",
+                force:=True,
+                loc:=enLoc,
+                onUpdateAvailableAsync:=Function(rel)
+                                             selectedRelease = rel
+                                             Return Task.CompletedTask
+                                         End Function
+            )
+            Check(betaDecision.Outcome = UpdateCheckOutcome.UpdateAvailable AndAlso
+                  selectedRelease IsNot Nothing AndAlso
+                  selectedRelease.Version = "1.2.10-beta",
+                  "Out-of-order beta release list selects highest SemVer with ZIP (v1.2.10-beta), skipping drafts and non-SemVer tags")
+        End Using
+
+        ' 5. Out-of-order beta9 vs beta10 tags on same base version
+        Dim betaSuffixListJson = "[" &
+            "{""tag_name"":""v1.2.3-beta9"",""draft"":false,""prerelease"":true,""assets"":[{""name"":""HidaChat-v1.2.3-beta9.zip"",""browser_download_url"":""https://example.test/HidaChat-v1.2.3-beta9.zip""}]}," &
+            "{""tag_name"":""v1.2.3-beta2"",""draft"":false,""prerelease"":true,""assets"":[{""name"":""HidaChat-v1.2.3-beta2.zip"",""browser_download_url"":""https://example.test/HidaChat-v1.2.3-beta2.zip""}]}," &
+            "{""tag_name"":""v1.2.3-beta10"",""draft"":false,""prerelease"":true,""assets"":[{""name"":""HidaChat-v1.2.3-beta10.zip"",""browser_download_url"":""https://example.test/HidaChat-v1.2.3-beta10.zip""}]}" &
+            "]"
+        Dim betaSuffixHandler As New MockConnectionProbeHandler(Function(req, ct)
+            Return Task.FromResult(New HttpResponseMessage(HttpStatusCode.OK) With {
+                .Content = New StringContent(betaSuffixListJson, System.Text.Encoding.UTF8, "application/json")
+            })
+        End Function)
+        Using betaSuffixClient As New HttpClient(betaSuffixHandler)
+            Dim selectedSuffixRelease As UpdateReleaseInfo = Nothing
+            Dim suffixDecision = Await UpdateCheckPolicy.ExecuteUpdateCheckAsync(
+                state:=New UpdateCheckState(),
+                httpClient:=betaSuffixClient,
+                useBeta:=True,
+                checkForUpdatesEnabled:=True,
+                currentVersion:="1.2.3-beta9",
+                force:=True,
+                loc:=enLoc,
+                onUpdateAvailableAsync:=Function(rel)
+                                             selectedSuffixRelease = rel
+                                             Return Task.CompletedTask
+                                         End Function
+            )
+            Check(suffixDecision.Outcome = UpdateCheckOutcome.UpdateAvailable AndAlso
+                  selectedSuffixRelease IsNot Nothing AndAlso
+                  selectedSuffixRelease.Version = "1.2.3-beta10",
+                  "Beta release list selects v1.2.3-beta10 over v1.2.3-beta9")
+        End Using
     End Function
 End Module
