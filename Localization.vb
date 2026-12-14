@@ -78,11 +78,32 @@ Public Class TranslationCacheService
     Private _dirty As Boolean = False
     Private _flushCts As CancellationTokenSource = Nothing
 
-    ' Supporto multi-provider e privacy opt-in (TODO #69)
+    ' Multi-provider support and privacy opt-in (TODO #69)
     Private _activeProvider As ITranslationProvider = GoogleTranslationProvider.Instance
     Private _privacyConsentAccepted As Boolean = False
+    Private ReadOnly _persistToDisk As Boolean = True
 
-    Private Sub New()
+    Private Sub New(Optional persistToDisk As Boolean = True)
+        _persistToDisk = persistToDisk
+    End Sub
+
+    ''' <summary>
+    ''' Creates an isolated in-memory TranslationCacheService instance for unit testing without touching disk files.
+    ''' </summary>
+    Public Shared Function CreateForTesting(Optional activeLanguage As String = "en") As TranslationCacheService
+        Dim svc As New TranslationCacheService(persistToDisk:=False)
+        svc._activeLanguage = If(String.IsNullOrWhiteSpace(activeLanguage), "en", activeLanguage.Trim().ToLowerInvariant())
+        Return svc
+    End Function
+
+    ''' <summary>
+    ''' Clears in-memory cached message translations for the active language.
+    ''' </summary>
+    Public Sub ClearMessageCache()
+        SyncLock _cacheLock
+            _activeMessageTranslations.Clear()
+            _dirty = False
+        End SyncLock
     End Sub
 
     ''' <summary>Percorso del file JSON per la persistenza delle traduzioni su disco.</summary>
@@ -293,13 +314,13 @@ Public Class TranslationCacheService
             End If
         End SyncLock
 
-        If _dirty Then
+        If _dirty AndAlso _persistToDisk Then
             ScheduleFlushDebounced()
         End If
     End Sub
 
     ''' <summary>
-    ''' Salva più traduzioni messaggi in batch nella cache in un'unica operazione.
+    ''' Stores multiple message translations in cache in a single operation.
     ''' </summary>
     Public Sub CacheMessagesBatch(items As IEnumerable(Of KeyValuePair(Of String, String)), targetLang As String)
         SyncLock _cacheLock
@@ -313,12 +334,13 @@ Public Class TranslationCacheService
             End If
         End SyncLock
 
-        If _dirty Then
+        If _dirty AndAlso _persistToDisk Then
             ScheduleFlushDebounced()
         End If
     End Sub
 
     Private Sub ScheduleFlushDebounced()
+        If Not _persistToDisk Then Return
         If _flushCts IsNot Nothing Then
             Try
                 _flushCts.Cancel()
@@ -347,6 +369,7 @@ Public Class TranslationCacheService
     ''' Scrive immediatamente su file disco lo stato della cache unificandolo ai dati già esistenti.
     ''' </summary>
     Public Async Function FlushCacheImmediateAsync() As Task
+        If Not _persistToDisk Then Return
         Dim currentLang As String
         Dim uiCopy As Dictionary(Of String, String)
         Dim msgCopy As Dictionary(Of String, String)
@@ -464,54 +487,68 @@ Public Class TranslationCacheService
     End Function
 
     ''' <summary>
-    ''' Traduce un elenco di testi inviando al fornitore configurato solo le frasi non ancora in cache.
-    ''' Rispetta il vincolo di Privacy Opt-In: in assenza di autorizzazione, nessun dato viene trasmesso (TODO #69).
+    ''' Translates a list of texts by sending only uncached, non-empty strings to the active provider.
+    ''' Enforces Privacy Opt-In (TODO #69) and validates batch part alignment before caching (TASK-0085).
     ''' </summary>
     Public Async Function TranslateBatchDetailedAsync(texts As List(Of String), targetLang As String, Optional cancellationToken As CancellationToken = Nothing) As Task(Of TranslationBatchResult)
         If texts Is Nothing OrElse texts.Count = 0 Then Return TranslationBatchResult.Succeeded(New List(Of String)())
 
         Dim results As New List(Of String)(New String(texts.Count - 1) {})
+        Dim itemSucceeded As New List(Of Boolean)(Enumerable.Repeat(True, texts.Count))
         Dim missingIndices As New List(Of Integer)()
         Dim missingTexts As New List(Of String)()
 
         For i As Integer = 0 To texts.Count - 1
             Dim t = texts(i)
+            If String.IsNullOrWhiteSpace(t) Then
+                results(i) = t
+                Continue For
+            End If
+
             Dim cached As String = Nothing
             If TryGetCachedMessage(t, targetLang, cached) AndAlso Not String.IsNullOrEmpty(cached) Then
                 results(i) = cached
             Else
+                itemSucceeded(i) = False
                 missingIndices.Add(i)
                 missingTexts.Add(t)
             End If
         Next
 
-        ' Se tutti i testi erano già memorizzati in cache, ritorna immediatamente senza accessi di rete!
+        ' Return immediately without network calls when every item was empty or already cached.
         If missingTexts.Count = 0 Then
-            Return TranslationBatchResult.Succeeded(results)
+            Return TranslationBatchResult.Succeeded(results, itemSucceeded)
         End If
 
-        ' Controllo Privacy Opt-in (TODO #69)
+        ' Enforce Privacy Opt-In before any network transmission.
         If Not PrivacyConsentAccepted Then
             For j As Integer = 0 To missingIndices.Count - 1
                 results(missingIndices(j)) = missingTexts(j)
             Next
-            Return TranslationBatchResult.Failed("PRIVACY_CONSENT_REQUIRED", results)
+            Return TranslationBatchResult.Failed("PRIVACY_CONSENT_REQUIRED", results, itemSucceeded)
         End If
 
         Dim provider = ActiveProvider
         Try
             Dim batchRes = Await provider.TranslateBatchAsync(missingTexts, targetLang, cancellationToken)
-            ' TODO #85: verificare rigorosamente che la risposta batch abbia avuto successo E che il numero di traduzioni corrisponda esattamente
-            If batchRes.Success AndAlso batchRes.Translations IsNot Nothing AndAlso batchRes.Translations.Count = missingTexts.Count Then
+            ' Strictly verify batch success and exact count alignment before accepting or caching results (TASK-0085).
+            If batchRes IsNot Nothing AndAlso batchRes.Success AndAlso batchRes.Translations IsNot Nothing AndAlso batchRes.Translations.Count = missingTexts.Count Then
+                Dim hasItemFlags = (batchRes.ItemSucceeded IsNot Nothing AndAlso batchRes.ItemSucceeded.Count = missingTexts.Count)
                 Dim newCacheEntries As New List(Of KeyValuePair(Of String, String))()
                 For j As Integer = 0 To missingIndices.Count - 1
                     Dim origIndex = missingIndices(j)
                     Dim origText = missingTexts(j)
                     Dim translatedPart = batchRes.Translations(j)
-                    If Not String.IsNullOrEmpty(translatedPart) AndAlso translatedPart <> origText Then
+                    Dim isItemOk = If(hasItemFlags, batchRes.ItemSucceeded(j), True)
+                    itemSucceeded(origIndex) = isItemOk
+
+                    If isItemOk AndAlso Not String.IsNullOrEmpty(translatedPart) Then
                         results(origIndex) = translatedPart
-                        newCacheEntries.Add(New KeyValuePair(Of String, String)(origText, translatedPart))
+                        If translatedPart <> origText Then
+                            newCacheEntries.Add(New KeyValuePair(Of String, String)(origText, translatedPart))
+                        End If
                     Else
+                        ' Never cache failed or empty translations.
                         results(origIndex) = origText
                     End If
                 Next
@@ -519,11 +556,23 @@ Public Class TranslationCacheService
                 If newCacheEntries.Count > 0 Then
                     CacheMessagesBatch(newCacheEntries, targetLang)
                 End If
-                Return TranslationBatchResult.Succeeded(results)
+                Return TranslationBatchResult.Succeeded(results, itemSucceeded, batchRes.FallbackAttempted)
             Else
-                ' Fallback atomico 1-ad-1 per prevenire disallineamenti di indice e contaminazione della cache (TODO #85)
+                ' Never cache ambiguous or mismatched batch responses; if the provider already ran atomic 1-by-1
+                ' fallback and all items failed, propagate failure immediately without redundant retries.
+                If batchRes IsNot Nothing AndAlso batchRes.FallbackAttempted Then
+                    For j As Integer = 0 To missingIndices.Count - 1
+                        results(missingIndices(j)) = missingTexts(j)
+                        itemSucceeded(missingIndices(j)) = False
+                    Next
+                    Return TranslationBatchResult.Failed(If(String.IsNullOrEmpty(batchRes.ErrorMessage), "Batch translation failed", batchRes.ErrorMessage), results, itemSucceeded, True)
+                End If
+
                 Debug.WriteLine("[TranslationCacheService] Batch result count mismatch or failure; falling back to atomic 1-by-1 translation.")
                 Dim newCacheEntries As New List(Of KeyValuePair(Of String, String))()
+                Dim succeededCount As Integer = 0
+                Dim lastError As String = If(batchRes IsNot Nothing, batchRes.ErrorMessage, Nothing)
+
                 For j As Integer = 0 To missingIndices.Count - 1
                     If j > 0 Then
                         Await Task.Delay(100, cancellationToken)
@@ -531,30 +580,43 @@ Public Class TranslationCacheService
                     Dim origIndex = missingIndices(j)
                     Dim origText = missingTexts(j)
                     Dim singleRes = Await provider.TranslateSingleAsync(origText, targetLang, cancellationToken)
-                    If singleRes.Success AndAlso Not String.IsNullOrEmpty(singleRes.TranslatedText) AndAlso singleRes.TranslatedText <> origText Then
+                    If singleRes IsNot Nothing AndAlso singleRes.Success AndAlso Not String.IsNullOrEmpty(singleRes.TranslatedText) Then
                         results(origIndex) = singleRes.TranslatedText
-                        newCacheEntries.Add(New KeyValuePair(Of String, String)(origText, singleRes.TranslatedText))
+                        itemSucceeded(origIndex) = True
+                        succeededCount += 1
+                        If singleRes.TranslatedText <> origText Then
+                            newCacheEntries.Add(New KeyValuePair(Of String, String)(origText, singleRes.TranslatedText))
+                        End If
                     Else
                         results(origIndex) = origText
+                        itemSucceeded(origIndex) = False
+                        If singleRes IsNot Nothing AndAlso Not String.IsNullOrEmpty(singleRes.ErrorMessage) Then
+                            lastError = singleRes.ErrorMessage
+                        End If
                     End If
                 Next
 
                 If newCacheEntries.Count > 0 Then
                     CacheMessagesBatch(newCacheEntries, targetLang)
                 End If
-                Return TranslationBatchResult.Succeeded(results)
+
+                If succeededCount = 0 Then
+                    Return TranslationBatchResult.Failed(If(String.IsNullOrEmpty(lastError), "Batch translation failed", lastError), results, itemSucceeded, True)
+                End If
+                Return TranslationBatchResult.Succeeded(results, itemSucceeded, True)
             End If
         Catch ex As Exception
             Debug.WriteLine($"[TranslationCacheService] Batch translation provider error ({provider.DisplayName}): {ex.Message}")
             For j As Integer = 0 To missingIndices.Count - 1
                 results(missingIndices(j)) = missingTexts(j)
+                itemSucceeded(missingIndices(j)) = False
             Next
-            Return TranslationBatchResult.Failed($"Provider error: {ex.Message}", results)
+            Return TranslationBatchResult.Failed($"Provider error: {ex.Message}", results, itemSucceeded)
         End Try
     End Function
 
     ''' <summary>
-    ''' Traduce un elenco di testi estraendo ed inviando al provider solo le frasi non ancora in cache.
+    ''' Translates a list of texts by sending only uncached strings to the active provider.
     ''' </summary>
     Public Async Function TranslateBatchAsync(texts As List(Of String), targetLang As String) As Task(Of List(Of String))
         Dim res = Await TranslateBatchDetailedAsync(texts, targetLang)

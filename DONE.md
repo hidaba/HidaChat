@@ -3,6 +3,26 @@
 [![English](https://img.shields.io/badge/Language-English-blue.svg)](DONE.md)
 [![Italiano](https://img.shields.io/badge/Lingua-Italiano-green.svg)](DONE.it.md)
 
+## 2026-12-14
+
+- [x] **TASK-0096** [Low] CleanupUnusedProfilesAsync performs synchronous recursive deletion on UI thread with potential startup freeze
+  - Result:
+    - Added `ProfileCleanupPolicy.vb` (`ProfileCleanupResult`, `ComputeProgressiveBackoffDelayMs`, `DeleteDirectoryWithRetryAsync`, `IsProtectedRootProfileDirectoryName`, `CleanupExpiredTrashAsync`, and `CleanupUnusedProfilesAsync`) to execute all profile enumeration, non-destructive moves to `_trash/`, expired trash deletion, and unreferenced local staging deletion strictly inside `Task.Run` with `.ConfigureAwait(False)` off the UI thread and `SynchronizationContext`.
+    - Hardened `DeleteDirectoryWithRetryAsync` in `ProfileCleanupPolicy.vb` and `AccountManager.vb` to offload `Directory.Exists`/`Directory.Delete(..., recursive:=True)` into `Task.Run` with exponential progressive backoff (`200 ms`, `400 ms`, `800 ms`, `1600 ms`, capped at `3200 ms`), ensuring caller threads never block even if awaited directly from a UI `SynchronizationContext`.
+    - Updated `AccountManager.CleanupUnusedProfilesAsync` to snapshot `_accounts` identifiers, `ProfileName`, and native profile folder names on the caller thread prior to `Task.Run`, replace synchronous `Directory.Delete` in local network staging cleanup with `DeleteDirectoryWithRetryAsync`, and delegate uniformly to `ProfileCleanupPolicy`.
+    - Updated `AccountManager.LoadAccountsAsync`, `MigrateLegacyProfilesToNativeProfiles`, and `CleanupObsoleteMigrationBackups` to schedule expired `_trash/` (>24h) cleanup and obsolete migration backup deletions off the UI thread via `ProfileCleanupPolicy` while preserving `AccountLoadSafetyPolicy.ShouldInhibitCleanup` guards and non-destructive startup profile preservation.
+    - Linked `ProfileCleanupPolicy.vb` in `Tests/HidaChat.SessionTests.vbproj` and added `TestProfileCleanupAsync` in `Tests/SessionTests.vb` covering progressive backoff scaling, transiently/permanently locked directories, `TrackingSynchronizationContext` non-blocking verification, `loadFailed = True` inhibition, and an acceptance test with 4,500+ synthetic profile files across orphan, expired trash, and locked staging directories.
+  - Verification: Passed `dotnet build WhatsAppVB\HidaChat.vbproj --nologo` (0 warnings, 0 errors) and `Tests/HidaChat.SessionTests.vbproj` (1753 passing regression assertions).
+
+- [x] **TASK-0085** [Medium] Batch translation can misalign translated text to wrong message
+  - Result:
+    - Added `BatchTranslationPolicy` in `TranslationProvider.vb` (`BuildStructuredBatchPayload`, `TryParseStructuredBatchResponse`, `HasSeparatorCollision`, `TrySplitBatchResponse`, `ExecuteSequentialFallbackAsync`, `FinalizeBatchResult`, and `ExecuteChunkedBatchAsync`) and extended `TranslationBatchResult` with per-item `ItemSucceeded` flags and `FallbackAttempted` tracking.
+    - Enabled structured JSON batch translation with explicit zero-based item identifiers (`{"id":..., "translation":...}`) in `OpenAiTranslationProvider` and `OllamaTranslationProvider` (rejecting malformed JSON, wrong counts, or missing/duplicate/out-of-range IDs and falling back 1-by-1), and hardened `LibreTranslateProvider` array element validation and error propagation.
+    - Hardened `GoogleTranslationProvider.TranslateBatchAsync` (`BatchTranslationPolicy.TrySplitBatchResponse`) to skip batch joining whenever `###` or spaced `# # #` collisions appear, reject altered separators (`# # #`, `##`, `####`), residual `###`, or empty parts for non-empty inputs, skip empty/whitespace items, and fall back to individual `TranslateSingleAsync` calls without marking failed HTTP items as cacheable.
+    - Hardened `TranslationCacheService.TranslateBatchDetailedAsync` in `Localization.vb` to skip empty/whitespace items, verify exact `Translations.Count` and per-item `ItemSucceeded` flags before caching, fall back atomically 1-by-1 on mismatched or failed provider batches without redundant retries when `FallbackAttempted` is set, return `TranslationBatchResult.Failed` when all uncached items fail HTTP, and added `CreateForTesting` and `ClearMessageCache` helpers.
+    - Added unit and acceptance tests (`TestBatchTranslationIntegrityAsync`) in `Tests/SessionTests.vb` covering structured JSON ID alignment and rejection, `###` collision fallback, altered separators (`# # #`, `##`, `####`, dual-mutation), full and partial HTTP `500`/`503` errors leaving cache uncorrupted, OpenAI structured JSON batching, and mismatched batch counts.
+  - Verification: Passed `dotnet build WhatsAppVB\HidaChat.vbproj --nologo` (0 warnings, 0 errors) and `Tests/HidaChat.SessionTests.vbproj` (1724 passing regression assertions).
+
 ## 2026-12-10
 
 - [x] **TASK-0095** [Medium] Flawed pre-release/beta version comparison and remote release selection

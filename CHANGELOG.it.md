@@ -5,6 +5,21 @@
 
 ---
 
+## [1.6.8-beta] - 2026-12-14
+
+### Pre-release / Beta — Allineamento Strutturato Traduzioni Batch e Pulizia Profili Fuori dal Thread UI
+- **Pulizia Profili Fuori dal Thread UI ed Eliminazione con Retry Progressivo (`ProfileCleanupPolicy.vb`, `AccountManager.vb`, `Constants.vb`, `Tests/HidaChat.SessionTests.vbproj`, `Tests/SessionTests.vb` — TASK-0096)**:
+  - **Aggiunto** `ProfileCleanupPolicy.vb` (`ProfileCleanupResult`, `ComputeProgressiveBackoffDelayMs`, `DeleteDirectoryWithRetryAsync`, `IsProtectedRootProfileDirectoryName`, `CleanupExpiredTrashAsync` e `CleanupUnusedProfilesAsync`) eseguendo tutta l'enumerazione dei profili, gli spostamenti non distruttivi in `_trash/`, la rimozione del cestino scaduto e l'eliminazione dello staging locale rigorosamente dentro `Task.Run` con `.ConfigureAwait(False)` fuori dal thread UI.
+  - **Corretto** `DeleteDirectoryWithRetryAsync` e `AccountManager.CleanupUnusedProfilesAsync` che potevano eseguire cancellazioni sincrone su filesystem nel `SynchronizationContext` chiamante/UI o invocare `Directory.Delete(..., recursive:=True)` sincrono sullo staging locale, introducendo retry con backoff esponenziale progressivo (`200 ms`–`3200 ms`) e snapshot pre-`Task.Run` delle collezioni `_accounts`.
+  - **Migliorato** `AccountManager.LoadAccountsAsync`, `MigrateLegacyProfilesToNativeProfiles` e `CleanupObsoleteMigrationBackups` spostando in background `Task.Run` con retry la pulizia del cestino scaduto `_trash/` (>24h) e dei backup di migrazione obsoleti, preservando la tutela delle sessioni all'avvio e i blocchi `AccountLoadSafetyPolicy.ShouldInhibitCleanup`.
+  - **Aggiunto** test unitari e di accettazione (`TestProfileCleanupAsync`) in `Tests/SessionTests.vb` per verificare backoff progressivo, gestione di file bloccati temporaneamente o persistentemente, assenza di marshaling sul `SynchronizationContext`, inibizione con `loadFailed = True` e pulizia non bloccante su oltre 4.500 file sintetici (1753 asserzioni superate).
+- **Allineamento Traduzione Batch, ID Strutturati per Elemento e Sicurezza Cache (`TranslationProvider.vb`, `Localization.vb`, `Constants.vb`, `Tests/SessionTests.vb` — TASK-0085)**:
+  - **Aggiunto** `BatchTranslationPolicy` (`BuildStructuredBatchPayload`, `TryParseStructuredBatchResponse`, `HasSeparatorCollision`, `TrySplitBatchResponse`, `ExecuteSequentialFallbackAsync`, `FinalizeBatchResult` ed `ExecuteChunkedBatchAsync`) ed esteso `TranslationBatchResult` con flag per elemento `ItemSucceeded` e tracciamento `FallbackAttempted`.
+  - **Aggiunto** il batching JSON strutturato con identificatori espliciti a base zero (`{"id":..., "translation":...}`) in `OpenAiTranslationProvider` e `OllamaTranslationProvider`, scartando JSON malformati, conteggi errati o ID mancanti/duplicati/fuori intervallo e ripiegando su chiamate individuali 1-ad-1.
+  - **Corretto** il mascheramento degli errori HTTP come `Succeeded` e i rischi di disallineamento nello split in `GoogleTranslationProvider.TranslateBatchAsync` e `LibreTranslateProvider.TranslateBatchAsync`: `GoogleTranslationProvider` ora salta l'unione batch in caso di collisioni `###` / `# # #`, scarta separatori alterati (`# # #`, `##`, `####`), `###` residui o parti vuote per input non vuoti, salta elementi vuoti/spazi e ripiega sulle traduzioni 1-ad-1 senza contrassegnare come memorizzabili in cache gli errori HTTP.
+  - **Corretto** `TranslationCacheService.TranslateBatchDetailedAsync` in `Localization.vb` per saltare elementi vuoti/spazi, verificare conteggio esatto e flag `ItemSucceeded` prima di scrivere in cache, evitare doppi tentativi ridondanti quando `FallbackAttempted` è impostato, restituire `TranslationBatchResult.Failed` quando tutti gli elementi non in cache falliscono via HTTP e aggiunti i metodi `CreateForTesting` e `ClearMessageCache`.
+  - **Aggiunto** test unitari e di accettazione (`TestBatchTranslationIntegrityAsync`) in `Tests/SessionTests.vb` su allineamento JSON strutturato per ID, fallback su collisione `###`, separatori alterati, errori HTTP `500`/`503` totali e parziali senza corruzione della cache e conteggi batch incongruenti (1724 asserzioni superate).
+
 ## [1.6.7-beta] - 2026-12-10
 
 ### Pre-release / Beta — Confronto Pre-release SemVer 2.0 e Selezione Release sul Canale Beta

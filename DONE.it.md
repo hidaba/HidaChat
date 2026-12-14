@@ -3,6 +3,26 @@
 [![Italiano](https://img.shields.io/badge/Lingua-Italiano-green.svg)](DONE.it.md)
 [![English](https://img.shields.io/badge/Language-English-blue.svg)](DONE.md)
 
+## 2026-12-14
+
+- [x] **TASK-0096** [Bassa] CleanupUnusedProfilesAsync esegue cancellazione ricorsiva sincrona nel thread UI con possibile freeze all'avvio
+  - Risultato:
+    - Aggiunto `ProfileCleanupPolicy.vb` (`ProfileCleanupResult`, `ComputeProgressiveBackoffDelayMs`, `DeleteDirectoryWithRetryAsync`, `IsProtectedRootProfileDirectoryName`, `CleanupExpiredTrashAsync` e `CleanupUnusedProfilesAsync`) per eseguire l'intera enumerazione dei profili, gli spostamenti non distruttivi in `_trash/`, l'eliminazione del cestino scaduto e la pulizia dello staging locale non referenziato rigorosamente dentro `Task.Run` con `.ConfigureAwait(False)` fuori dal thread UI e dal `SynchronizationContext`.
+    - Irrobustito `DeleteDirectoryWithRetryAsync` in `ProfileCleanupPolicy.vb` e `AccountManager.vb` eseguendo `Directory.Exists`/`Directory.Delete(..., recursive:=True)` in `Task.Run` con backoff progressivo esponenziale (`200 ms`, `400 ms`, `800 ms`, `1600 ms`, tetto `3200 ms`), garantendo che il thread chiamante non si blocchi mai anche se atteso direttamente da un `SynchronizationContext` UI.
+    - Aggiornato `AccountManager.CleanupUnusedProfilesAsync` per acquisire uno snapshot di identificativi `_accounts`, `ProfileName` e nomi cartelle native sul thread chiamante prima di `Task.Run`, sostituire `Directory.Delete` sincrono nella pulizia dello staging di rete locale con `DeleteDirectoryWithRetryAsync` e delegare uniformemente a `ProfileCleanupPolicy`.
+    - Aggiornati `AccountManager.LoadAccountsAsync`, `MigrateLegacyProfilesToNativeProfiles` e `CleanupObsoleteMigrationBackups` per eseguire la pulizia degli elementi scaduti in `_trash/` (>24h) e la rimozione dei backup di migrazione obsoleti fuori dal thread UI tramite `ProfileCleanupPolicy`, preservando le protezioni `AccountLoadSafetyPolicy.ShouldInhibitCleanup` e la conservazione non distruttiva dei profili all'avvio.
+    - Collegato `ProfileCleanupPolicy.vb` in `Tests/HidaChat.SessionTests.vbproj` e aggiunto `TestProfileCleanupAsync` in `Tests/SessionTests.vb` per verificare il calcolo del backoff progressivo, directory con file bloccati temporaneamente o persistentemente, verifica non bloccante tramite `TrackingSynchronizationContext`, inibizione con `loadFailed = True` e test di accettazione con oltre 4.500 file sintetici tra profili orfani, cestino scaduto e staging bloccato.
+  - Verifica: Superati `dotnet build WhatsAppVB\HidaChat.vbproj --nologo` (0 avvisi, 0 errori) e `Tests/HidaChat.SessionTests.vbproj` (1753 asserzioni di regressione superate).
+
+- [x] **TASK-0085** [Media] La traduzione batch può associare il testo tradotto al messaggio sbagliato
+  - Risultato:
+    - Aggiunto `BatchTranslationPolicy` in `TranslationProvider.vb` (`BuildStructuredBatchPayload`, `TryParseStructuredBatchResponse`, `HasSeparatorCollision`, `TrySplitBatchResponse`, `ExecuteSequentialFallbackAsync`, `FinalizeBatchResult` ed `ExecuteChunkedBatchAsync`) ed esteso `TranslationBatchResult` con flag per elemento `ItemSucceeded` e tracciamento `FallbackAttempted`.
+    - Abilitata la traduzione batch JSON strutturata con identificatori espliciti a base zero (`{"id":..., "translation":...}`) in `OpenAiTranslationProvider` e `OllamaTranslationProvider` (scartando JSON malformati, conteggi errati o ID mancanti/duplicati/fuori intervallo con fallback 1-ad-1) e irrobustita la validazione degli elementi dell'array e la propagazione errori in `LibreTranslateProvider`.
+    - Irrobustito `GoogleTranslationProvider.TranslateBatchAsync` (`BatchTranslationPolicy.TrySplitBatchResponse`) per saltare l'unione batch in presenza di collisioni `###` o `# # #` spaziati, scartare separatori alterati (`# # #`, `##`, `####`), `###` residui o parti vuote per input non vuoti, saltare elementi vuoti/spazi e ripiegare su chiamate individuali `TranslateSingleAsync` senza contrassegnare come memorizzabili in cache gli elementi falliti per errori HTTP.
+    - Irrobustito `TranslationCacheService.TranslateBatchDetailedAsync` in `Localization.vb` per saltare elementi vuoti/spazi, verificare esattamente `Translations.Count` e i flag `ItemSucceeded` prima di memorizzare in cache, eseguire fallback atomico 1-ad-1 su batch incongruenti o falliti evitando tentativi ridondanti quando `FallbackAttempted` è impostato, restituire `TranslationBatchResult.Failed` quando tutti gli elementi non in cache falliscono via HTTP e aggiunti i metodi `CreateForTesting` e `ClearMessageCache`.
+    - Aggiunti test unitari e di accettazione (`TestBatchTranslationIntegrityAsync`) in `Tests/SessionTests.vb` su allineamento e rifiuto JSON strutturato per ID, fallback su collisione `###`, separatori alterati (`# # #`, `##`, `####`, doppia mutazione), errori HTTP `500`/`503` totali e parziali senza corruzione della cache, batch JSON strutturato OpenAI e conteggi batch incongruenti.
+  - Verifica: Superati `dotnet build WhatsAppVB\HidaChat.vbproj --nologo` (0 avvisi, 0 errori) e `Tests/HidaChat.SessionTests.vbproj` (1724 asserzioni di regressione superate).
+
 ## 2026-12-10
 
 - [x] **TASK-0095** [Media] Confronto errato delle versioni pre-release/beta e selezione della release remota

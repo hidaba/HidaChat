@@ -1,10 +1,12 @@
 ﻿Imports System
 Imports System.Collections.Generic
 Imports System.Diagnostics
+Imports System.Linq
 Imports System.Net.Http
 Imports System.Net.Http.Headers
 Imports System.Text
 Imports System.Text.Json
+Imports System.Text.RegularExpressions
 Imports System.Threading
 Imports System.Threading.Tasks
 
@@ -34,29 +36,361 @@ Imports System.Threading.Tasks
     End Class
 
     ''' <summary>
-    ''' Risultato dettagliato di un'operazione di traduzione in batch.
+    ''' Detailed result of a batch translation operation, including per-item success tracking.
     ''' </summary>
     Public Class TranslationBatchResult
         Public Property Success As Boolean
         Public Property Translations As List(Of String)
         Public Property ErrorMessage As String
+        ''' <summary>
+        ''' Per-item completion flags aligned with Translations; False entries must never be cached.
+        ''' </summary>
+        Public Property ItemSucceeded As List(Of Boolean)
+        ''' <summary>
+        ''' True when the provider already executed an atomic 1-by-1 fallback for failed items.
+        ''' </summary>
+        Public Property FallbackAttempted As Boolean
 
-        Public Shared Function Succeeded(results As List(Of String)) As TranslationBatchResult
+        Public Shared Function Succeeded(results As List(Of String), Optional itemSucceeded As List(Of Boolean) = Nothing, Optional fallbackAttempted As Boolean = False) As TranslationBatchResult
             Return New TranslationBatchResult With {
                 .Success = True,
                 .Translations = If(results, New List(Of String)()),
-                .ErrorMessage = Nothing
+                .ErrorMessage = Nothing,
+                .ItemSucceeded = itemSucceeded,
+                .FallbackAttempted = fallbackAttempted
             }
         End Function
 
-        Public Shared Function Failed(errMsg As String, Optional fallback As List(Of String) = Nothing) As TranslationBatchResult
+        Public Shared Function Failed(errMsg As String, Optional fallback As List(Of String) = Nothing, Optional itemSucceeded As List(Of Boolean) = Nothing, Optional fallbackAttempted As Boolean = False) As TranslationBatchResult
             Return New TranslationBatchResult With {
                 .Success = False,
                 .Translations = If(fallback, New List(Of String)()),
-                .ErrorMessage = errMsg
+                .ErrorMessage = errMsg,
+                .ItemSucceeded = itemSucceeded,
+                .FallbackAttempted = fallbackAttempted
             }
         End Function
     End Class
+
+    ''' <summary>
+    ''' Pure batch translation protocol, structured item-ID parsing, separator collision/integrity checks,
+    ''' and safe sequential fallback helpers (TASK-0085).
+    ''' </summary>
+    Public Module BatchTranslationPolicy
+        Private ReadOnly SpacedHashCollisionRegex As New Regex("#\s*#\s*#", RegexOptions.Compiled)
+        Private ReadOnly BatchSeparatorSplitRegex As New Regex("(?<!#)(?:(?:\r?\n[ \t]*|[ \t]+)###(?:\r?\n[ \t]*|[ \t]+)|^[ \t]*###(?:\r?\n[ \t]*|[ \t]+)|(?:\r?\n[ \t]*|[ \t]+)###[ \t]*$)(?!#)", RegexOptions.Compiled)
+        Private ReadOnly AlteredHashLineRegex As New Regex("(?:^|\r?\n)[ \t]*(?:#[ \t]*){2,}(?:\r?\n|$)", RegexOptions.Compiled)
+
+        ''' <summary>
+        ''' Serializes a list of texts into a structured JSON array with zero-based item identifiers.
+        ''' </summary>
+        Public Function BuildStructuredBatchPayload(texts As IList(Of String)) As String
+            If texts Is Nothing OrElse texts.Count = 0 Then Return "[]"
+            Dim items As New List(Of Dictionary(Of String, Object))(texts.Count)
+            For i As Integer = 0 To texts.Count - 1
+                items.Add(New Dictionary(Of String, Object) From {
+                    {"id", i},
+                    {"text", If(texts(i), String.Empty)}
+                })
+            Next
+            Return JsonSerializer.Serialize(items)
+        End Function
+
+        ''' <summary>
+        ''' Parses and validates a structured JSON batch response keyed by item identifier (0..expectedCount-1).
+        ''' Rejects malformed JSON, wrong counts, missing/duplicate/out-of-range IDs, and null entries.
+        ''' </summary>
+        Public Function TryParseStructuredBatchResponse(rawResponse As String, expectedCount As Integer, ByRef translations As List(Of String)) As Boolean
+            translations = Nothing
+            If expectedCount <= 0 OrElse String.IsNullOrWhiteSpace(rawResponse) Then Return False
+
+            Dim trimmed = StripMarkdownCodeFence(rawResponse.Trim())
+            If String.IsNullOrWhiteSpace(trimmed) Then Return False
+
+            Try
+                Using doc As JsonDocument = JsonDocument.Parse(trimmed)
+                    Dim arrayElement As JsonElement
+                    If doc.RootElement.ValueKind = JsonValueKind.Array Then
+                        arrayElement = doc.RootElement
+                    ElseIf doc.RootElement.ValueKind = JsonValueKind.Object Then
+                        Dim foundArray As Boolean = False
+                        For Each propName In {"translations", "items", "results"}
+                            Dim candidate As JsonElement = Nothing
+                            If doc.RootElement.TryGetProperty(propName, candidate) AndAlso candidate.ValueKind = JsonValueKind.Array Then
+                                arrayElement = candidate
+                                foundArray = True
+                                Exit For
+                            End If
+                        Next
+                        If Not foundArray Then Return False
+                    Else
+                        Return False
+                    End If
+
+                    If arrayElement.GetArrayLength() <> expectedCount Then Return False
+
+                    Dim mapped(expectedCount - 1) As String
+                    Dim seen(expectedCount - 1) As Boolean
+                    Dim seenCount As Integer = 0
+
+                    For Each item In arrayElement.EnumerateArray()
+                        If item.ValueKind <> JsonValueKind.Object Then Return False
+
+                        Dim idElement As JsonElement = Nothing
+                        If Not item.TryGetProperty("id", idElement) OrElse idElement.ValueKind <> JsonValueKind.Number Then
+                            Return False
+                        End If
+
+                        Dim idVal As Integer
+                        If Not idElement.TryGetInt32(idVal) OrElse idVal < 0 OrElse idVal >= expectedCount Then
+                            Return False
+                        End If
+                        If seen(idVal) Then Return False
+
+                        Dim transElement As JsonElement = Nothing
+                        Dim hasTrans = item.TryGetProperty("translation", transElement) OrElse
+                                       item.TryGetProperty("translatedText", transElement) OrElse
+                                       item.TryGetProperty("text", transElement)
+                        If Not hasTrans OrElse transElement.ValueKind <> JsonValueKind.String Then
+                            Return False
+                        End If
+
+                        Dim transStr = transElement.GetString()
+                        If transStr Is Nothing Then Return False
+
+                        seen(idVal) = True
+                        mapped(idVal) = transStr
+                        seenCount += 1
+                    Next
+
+                    If seenCount <> expectedCount Then Return False
+
+                    translations = New List(Of String)(mapped)
+                    Return True
+                End Using
+            Catch
+                Return False
+            End Try
+        End Function
+
+        Private Function StripMarkdownCodeFence(text As String) As String
+            If Not text.StartsWith("```") Then Return text
+            Dim lines = text.Split(New String() {vbCrLf, vbLf}, StringSplitOptions.None)
+            If lines.Length >= 3 AndAlso lines(lines.Length - 1).Trim().StartsWith("```") Then
+                Return String.Join(vbLf, lines, 1, lines.Length - 2).Trim()
+            End If
+            Return text
+        End Function
+
+        ''' <summary>
+        ''' Detects whether any input text contains the textual batch separator or spaced hash patterns
+        ''' that could collide during split reassembly.
+        ''' </summary>
+        Public Function HasSeparatorCollision(texts As IEnumerable(Of String), separator As String) As Boolean
+            If texts Is Nothing OrElse String.IsNullOrEmpty(separator) Then Return False
+            Dim trimmedSep = separator.Trim()
+            If String.IsNullOrEmpty(trimmedSep) Then Return False
+            For Each t In texts
+                If t Is Nothing Then Continue For
+                If t.Contains(trimmedSep) Then Return True
+                If trimmedSep = "###" AndAlso SpacedHashCollisionRegex.IsMatch(t) Then Return True
+            Next
+            Return False
+        End Function
+
+        ''' <summary>
+        ''' Splits a joined textual batch response and verifies exact part count, absence of residual
+        ''' or altered separators, and non-empty translations for non-empty inputs.
+        ''' </summary>
+        Public Function TrySplitBatchResponse(translatedText As String, expectedCount As Integer, originalTexts As IList(Of String), ByRef parts As List(Of String)) As Boolean
+            parts = Nothing
+            If String.IsNullOrEmpty(translatedText) OrElse expectedCount <= 0 Then Return False
+            If originalTexts Is Nothing OrElse originalTexts.Count <> expectedCount Then Return False
+
+            Dim rawParts = BatchSeparatorSplitRegex.Split(translatedText)
+            If rawParts.Length <> expectedCount Then Return False
+
+            Dim cleaned As New List(Of String)(expectedCount)
+            For i As Integer = 0 To expectedCount - 1
+                Dim part = If(rawParts(i), String.Empty).Trim()
+                If part.Contains("###") Then Return False
+                If Not String.IsNullOrWhiteSpace(originalTexts(i)) AndAlso String.IsNullOrWhiteSpace(part) Then Return False
+                If (originalTexts(i) Is Nothing OrElse Not originalTexts(i).Contains("#"c)) AndAlso AlteredHashLineRegex.IsMatch(part) Then
+                    Return False
+                End If
+                cleaned.Add(part)
+            Next
+
+            parts = cleaned
+            Return True
+        End Function
+
+        ''' <summary>
+        ''' Executes safe 1-by-1 fallback translation for a chunk of items, recording per-item success flags
+        ''' without marking failed HTTP calls as cacheable.
+        ''' </summary>
+        Public Async Function ExecuteSequentialFallbackAsync(
+            provider As ITranslationProvider,
+            chunkTexts As IList(Of String),
+            chunkIndices As IList(Of Integer),
+            allResults As List(Of String),
+            itemSucceeded As List(Of Boolean),
+            targetLang As String,
+            delayMsBetweenItems As Integer,
+            cancellationToken As CancellationToken
+        ) As Task(Of String)
+            Dim lastError As String = Nothing
+            Dim networkCallCount As Integer = 0
+
+            For j As Integer = 0 To chunkIndices.Count - 1
+                Dim origIndex = chunkIndices(j)
+                Dim origText = chunkTexts(j)
+                If String.IsNullOrWhiteSpace(origText) Then
+                    allResults(origIndex) = origText
+                    itemSucceeded(origIndex) = True
+                    Continue For
+                End If
+
+                If delayMsBetweenItems > 0 AndAlso networkCallCount > 0 Then
+                    Await Task.Delay(delayMsBetweenItems, cancellationToken)
+                End If
+                networkCallCount += 1
+
+                Dim singleRes = Await provider.TranslateSingleAsync(origText, targetLang, cancellationToken)
+                If singleRes IsNot Nothing AndAlso singleRes.Success AndAlso singleRes.TranslatedText IsNot Nothing Then
+                    allResults(origIndex) = singleRes.TranslatedText
+                    itemSucceeded(origIndex) = True
+                Else
+                    allResults(origIndex) = origText
+                    itemSucceeded(origIndex) = False
+                    If singleRes IsNot Nothing AndAlso Not String.IsNullOrEmpty(singleRes.ErrorMessage) Then
+                        lastError = singleRes.ErrorMessage
+                    End If
+                End If
+            Next
+
+            Return lastError
+        End Function
+
+        ''' <summary>
+        ''' Builds the final TranslationBatchResult after all chunks complete, reporting Failed when every
+        ''' non-empty item failed (e.g. HTTP errors).
+        ''' </summary>
+        Public Function FinalizeBatchResult(texts As IList(Of String), results As List(Of String), itemSucceeded As List(Of Boolean), fallbackAttempted As Boolean, lastError As String) As TranslationBatchResult
+            Dim totalNonEmpty As Integer = 0
+            Dim succeededNonEmpty As Integer = 0
+            For i As Integer = 0 To texts.Count - 1
+                If Not String.IsNullOrWhiteSpace(texts(i)) Then
+                    totalNonEmpty += 1
+                    If itemSucceeded(i) Then succeededNonEmpty += 1
+                End If
+            Next
+
+            If totalNonEmpty > 0 AndAlso succeededNonEmpty = 0 Then
+                Return TranslationBatchResult.Failed(If(String.IsNullOrEmpty(lastError), "Batch translation failed", lastError), results, itemSucceeded, fallbackAttempted)
+            End If
+            Return TranslationBatchResult.Succeeded(results, itemSucceeded, fallbackAttempted)
+        End Function
+
+        ''' <summary>
+        ''' Executes chunked batch translation for any provider, skipping empty/whitespace items,
+        ''' avoiding batch framing for single-item chunks, and falling back atomically 1-by-1
+        ''' whenever the batch callback returns Nothing or a mismatched item count.
+        ''' </summary>
+        Public Async Function ExecuteChunkedBatchAsync(
+            provider As ITranslationProvider,
+            texts As IList(Of String),
+            targetLang As String,
+            maxChunkChars As Integer,
+            maxChunkItems As Integer,
+            chunkDelayMs As Integer,
+            fallbackDelayMs As Integer,
+            translateChunkAsync As Func(Of List(Of String), CancellationToken, Task(Of (Parts As List(Of String), ErrorMessage As String))),
+            cancellationToken As CancellationToken
+        ) As Task(Of TranslationBatchResult)
+            If texts Is Nothing OrElse texts.Count = 0 Then
+                Return TranslationBatchResult.Succeeded(New List(Of String)())
+            End If
+
+            Dim results As New List(Of String)(New String(texts.Count - 1) {})
+            Dim itemSucceeded As New List(Of Boolean)(Enumerable.Repeat(False, texts.Count))
+
+            Dim chunks As New List(Of (Texts As List(Of String), Indices As List(Of Integer)))()
+            Dim curTexts As New List(Of String)()
+            Dim curIndices As New List(Of Integer)()
+            Dim curChars As Integer = 0
+
+            For i As Integer = 0 To texts.Count - 1
+                Dim item = texts(i)
+                If String.IsNullOrWhiteSpace(item) Then
+                    results(i) = item
+                    itemSucceeded(i) = True
+                    Continue For
+                End If
+
+                If curTexts.Count > 0 AndAlso (curChars + item.Length > maxChunkChars OrElse curTexts.Count >= maxChunkItems) Then
+                    chunks.Add((curTexts, curIndices))
+                    curTexts = New List(Of String)()
+                    curIndices = New List(Of Integer)()
+                    curChars = 0
+                End If
+
+                curTexts.Add(item)
+                curIndices.Add(i)
+                curChars += item.Length
+            Next
+
+            If curTexts.Count > 0 Then
+                chunks.Add((curTexts, curIndices))
+            End If
+
+            Dim fallbackAttempted As Boolean = False
+            Dim lastError As String = Nothing
+
+            For c As Integer = 0 To chunks.Count - 1
+                If c > 0 AndAlso chunkDelayMs > 0 Then
+                    Await Task.Delay(chunkDelayMs, cancellationToken)
+                End If
+
+                Dim chunkTexts = chunks(c).Texts
+                Dim chunkIndices = chunks(c).Indices
+
+                If chunkTexts.Count = 1 Then
+                    Dim singleRes = Await provider.TranslateSingleAsync(chunkTexts(0), targetLang, cancellationToken)
+                    If singleRes IsNot Nothing AndAlso singleRes.Success AndAlso singleRes.TranslatedText IsNot Nothing Then
+                        results(chunkIndices(0)) = singleRes.TranslatedText
+                        itemSucceeded(chunkIndices(0)) = True
+                    Else
+                        results(chunkIndices(0)) = chunkTexts(0)
+                        itemSucceeded(chunkIndices(0)) = False
+                        If singleRes IsNot Nothing AndAlso Not String.IsNullOrEmpty(singleRes.ErrorMessage) Then
+                            lastError = singleRes.ErrorMessage
+                        End If
+                    End If
+                    Continue For
+                End If
+
+                Dim chunkOutcome = Await translateChunkAsync(chunkTexts, cancellationToken)
+                If chunkOutcome.Parts IsNot Nothing AndAlso chunkOutcome.Parts.Count = chunkTexts.Count Then
+                    For j As Integer = 0 To chunkIndices.Count - 1
+                        results(chunkIndices(j)) = chunkOutcome.Parts(j)
+                        itemSucceeded(chunkIndices(j)) = True
+                    Next
+                Else
+                    If Not String.IsNullOrEmpty(chunkOutcome.ErrorMessage) Then
+                        lastError = chunkOutcome.ErrorMessage
+                    End If
+                    fallbackAttempted = True
+                    Dim fallbackErr = Await ExecuteSequentialFallbackAsync(provider, chunkTexts, chunkIndices, results, itemSucceeded, targetLang, fallbackDelayMs, cancellationToken)
+                    If Not String.IsNullOrEmpty(fallbackErr) Then
+                        lastError = fallbackErr
+                    End If
+                End If
+            Next
+
+            Return FinalizeBatchResult(texts, results, itemSucceeded, fallbackAttempted, lastError)
+        End Function
+    End Module
 
     ''' <summary>
     ''' Risultato del test di connettività verso il fornitore di traduzione.
@@ -306,75 +640,38 @@ Imports System.Threading.Tasks
         End Function
 
         Public Async Function TranslateBatchAsync(texts As List(Of String), targetLang As String, cancellationToken As CancellationToken) As Task(Of TranslationBatchResult) Implements ITranslationProvider.TranslateBatchAsync
-            If texts Is Nothing OrElse texts.Count = 0 Then
-                Return TranslationBatchResult.Succeeded(New List(Of String)())
-            End If
-
             Const separator As String = vbLf & "###" & vbLf
-            Dim results As New List(Of String)(New String(texts.Count - 1) {})
-
-            ' Chunk splitting to avoid URL lengths exceeding ~1800 characters (HTTP 414)
-            Dim currentBatch As New List(Of String)()
-            Dim currentBatchIndices As New List(Of Integer)()
-            Dim currentLength As Integer = 0
-
-            For i As Integer = 0 To texts.Count - 1
-                Dim item = texts(i)
-                Dim itemLen = If(item IsNot Nothing, item.Length, 0)
-                If currentBatch.Count > 0 AndAlso (currentLength + itemLen > 1500 OrElse currentBatch.Count >= 25) Then
-                    Await TranslateBatchChunkAsync(currentBatch, currentBatchIndices, results, targetLang, separator, cancellationToken)
-                    currentBatch.Clear()
-                    currentBatchIndices.Clear()
-                    currentLength = 0
-                    ' Rate pacing between consecutive batch chunks (TASK-0128)
-                    Await Task.Delay(150, cancellationToken)
-                End If
-                currentBatch.Add(item)
-                currentBatchIndices.Add(i)
-                currentLength += itemLen
-            Next
-
-            If currentBatch.Count > 0 Then
-                Await TranslateBatchChunkAsync(currentBatch, currentBatchIndices, results, targetLang, separator, cancellationToken)
-            End If
-
-            Return TranslationBatchResult.Succeeded(results)
+            ' Keep chunks under ~1500 chars to avoid HTTP 414 URI Too Long, with 150ms pacing between chunks and 100ms on fallback.
+            Return Await BatchTranslationPolicy.ExecuteChunkedBatchAsync(
+                Me,
+                texts,
+                targetLang,
+                maxChunkChars:=1500,
+                maxChunkItems:=25,
+                chunkDelayMs:=150,
+                fallbackDelayMs:=100,
+                translateChunkAsync:=Async Function(chunkTexts, ct)
+                                         If BatchTranslationPolicy.HasSeparatorCollision(chunkTexts, separator) Then
+                                             Return (Nothing, Nothing)
+                                         End If
+                                         Dim combined = String.Join(separator, chunkTexts)
+                                         Dim res = Await TranslateSingleAsync(combined, targetLang, ct)
+                                         If res IsNot Nothing AndAlso res.Success AndAlso Not String.IsNullOrEmpty(res.TranslatedText) Then
+                                             Dim parts As List(Of String) = Nothing
+                                             If BatchTranslationPolicy.TrySplitBatchResponse(res.TranslatedText, chunkTexts.Count, chunkTexts, parts) Then
+                                                 Return (parts, Nothing)
+                                             End If
+                                         End If
+                                         Return (Nothing, If(res IsNot Nothing, res.ErrorMessage, Nothing))
+                                     End Function,
+                cancellationToken:=cancellationToken)
         End Function
 
         ''' <summary>
-        ''' Detects whether any of the texts to translate contains the separator string (TODO #85).
+        ''' Detects whether any of the texts to translate contains the separator string (TASK-0085).
         ''' </summary>
         Public Shared Function HasSeparatorCollision(texts As IEnumerable(Of String), separator As String) As Boolean
-            If texts Is Nothing OrElse String.IsNullOrEmpty(separator) Then Return False
-            Dim trimmedSep = separator.Trim()
-            Return texts.Any(Function(t) t IsNot Nothing AndAlso t.Contains(trimmedSep))
-        End Function
-
-        Private Async Function TranslateBatchChunkAsync(batchTexts As List(Of String), batchIndices As List(Of Integer), allResults As List(Of String), targetLang As String, separator As String, cancellationToken As CancellationToken) As Task
-            ' Separator collision check: if any text contains "###", do not join with ### to avoid index shift (TODO #85)
-            Dim hasCollision = HasSeparatorCollision(batchTexts, separator)
-            If Not hasCollision Then
-                Dim combined = String.Join(separator, batchTexts)
-                Dim res = Await TranslateSingleAsync(combined, targetLang, cancellationToken)
-                If res.Success AndAlso Not String.IsNullOrEmpty(res.TranslatedText) Then
-                    Dim parts = res.TranslatedText.Split(New String() {separator, vbLf & " ###" & vbLf, vbLf & "### " & vbLf, "###"}, StringSplitOptions.None)
-                    If parts.Length = batchTexts.Count Then
-                        For j As Integer = 0 To batchIndices.Count - 1
-                            allResults(batchIndices(j)) = parts(j).Trim()
-                        Next
-                        Return
-                    End If
-                End If
-            End If
-
-            ' Safe atomic fallback: translate individual elements with pacing delay to avoid burst rate limiting (TASK-0128)
-            For j As Integer = 0 To batchIndices.Count - 1
-                If j > 0 Then
-                    Await Task.Delay(100, cancellationToken)
-                End If
-                Dim singleRes = Await TranslateSingleAsync(batchTexts(j), targetLang, cancellationToken)
-                allResults(batchIndices(j)) = If(singleRes.Success, singleRes.TranslatedText, batchTexts(j))
-            Next
+            Return BatchTranslationPolicy.HasSeparatorCollision(texts, separator)
         End Function
 
         Public Async Function TestConnectionAsync(cancellationToken As CancellationToken) As Task(Of TranslationTestResult) Implements ITranslationProvider.TestConnectionAsync
@@ -478,57 +775,69 @@ Imports System.Threading.Tasks
         End Function
 
         Public Async Function TranslateBatchAsync(texts As List(Of String), targetLang As String, cancellationToken As CancellationToken) As Task(Of TranslationBatchResult) Implements ITranslationProvider.TranslateBatchAsync
-            If texts Is Nothing OrElse texts.Count = 0 Then
-                Return TranslationBatchResult.Succeeded(New List(Of String)())
-            End If
+            Return Await BatchTranslationPolicy.ExecuteChunkedBatchAsync(
+                Me,
+                texts,
+                targetLang,
+                maxChunkChars:=5000,
+                maxChunkItems:=50,
+                chunkDelayMs:=0,
+                fallbackDelayMs:=0,
+                translateChunkAsync:=Async Function(chunkTexts, ct)
+                                         Dim endpoint = NormalizeEndpoint()
+                                         Try
+                                             Dim payload As New Dictionary(Of String, Object) From {
+                                                 {"q", chunkTexts},
+                                                 {"source", "auto"},
+                                                 {"target", targetLang.ToLowerInvariant()},
+                                                 {"format", "text"}
+                                             }
+                                             If Not String.IsNullOrEmpty(ApiKey) Then
+                                                 payload("api_key") = ApiKey
+                                             End If
 
-            Dim endpoint = NormalizeEndpoint()
-            Try
-                Dim payload As New Dictionary(Of String, Object) From {
-                    {"q", texts},
-                    {"source", "auto"},
-                    {"target", targetLang.ToLowerInvariant()},
-                    {"format", "text"}
-                }
-                If Not String.IsNullOrEmpty(ApiKey) Then
-                    payload("api_key") = ApiKey
-                End If
+                                             Dim jsonBody = JsonSerializer.Serialize(payload)
+                                             Using content As New StringContent(jsonBody, Encoding.UTF8, "application/json")
+                                                 Using response = Await _httpClient.PostAsync(endpoint, content, ct)
+                                                     Dim respText = Await response.Content.ReadAsStringAsync(ct)
+                                                     If Not response.IsSuccessStatusCode Then
+                                                         Return (Nothing, $"LibreTranslate HTTP {CInt(response.StatusCode)}: {respText}")
+                                                     End If
 
-                Dim jsonBody = JsonSerializer.Serialize(payload)
-                Using content As New StringContent(jsonBody, Encoding.UTF8, "application/json")
-                    Using response = Await _httpClient.PostAsync(endpoint, content, cancellationToken)
-                        If response.IsSuccessStatusCode Then
-                            Dim respText = Await response.Content.ReadAsStringAsync(cancellationToken)
-                            Using doc = JsonDocument.Parse(respText)
-                                Dim root = doc.RootElement
-                                If root.TryGetProperty("translatedText", Nothing) Then
-                                    Dim tt = root.GetProperty("translatedText")
-                                    If tt.ValueKind = JsonValueKind.Array Then
-                                        Dim list As New List(Of String)()
-                                        For Each item In tt.EnumerateArray()
-                                            list.Add(item.GetString())
-                                        Next
-                                        If list.Count = texts.Count Then
-                                            Return TranslationBatchResult.Succeeded(list)
-                                        End If
-                                    End If
-                                End If
-                            End Using
-                        End If
-                    End Using
-                End Using
-            Catch ex As Exception
-                ' Se la chiamata batch fallisce, fallback sequenziale
-                Debug.WriteLine($"[LibreTranslate] Batch call failed: {ex.Message}, falling back to sequential.")
-            End Try
-
-            ' Fallback sequenziale
-            Dim results As New List(Of String)()
-            For Each t In texts
-                Dim singleRes = Await TranslateSingleAsync(t, targetLang, cancellationToken)
-                results.Add(If(singleRes.Success, singleRes.TranslatedText, t))
-            Next
-            Return TranslationBatchResult.Succeeded(results)
+                                                     Using doc = JsonDocument.Parse(respText)
+                                                         Dim root = doc.RootElement
+                                                         Dim tt As JsonElement = Nothing
+                                                         If root.TryGetProperty("translatedText", tt) AndAlso tt.ValueKind = JsonValueKind.Array AndAlso tt.GetArrayLength() = chunkTexts.Count Then
+                                                             Dim list As New List(Of String)(chunkTexts.Count)
+                                                             Dim valid As Boolean = True
+                                                             For Each item In tt.EnumerateArray()
+                                                                 If item.ValueKind <> JsonValueKind.String Then
+                                                                     valid = False
+                                                                     Exit For
+                                                                 End If
+                                                                 Dim strVal = item.GetString()
+                                                                 If strVal Is Nothing Then
+                                                                     valid = False
+                                                                     Exit For
+                                                                 End If
+                                                                 list.Add(strVal)
+                                                             Next
+                                                             If valid AndAlso list.Count = chunkTexts.Count Then
+                                                                 Return (list, Nothing)
+                                                             End If
+                                                         End If
+                                                     End Using
+                                                     Return (Nothing, "Invalid LibreTranslate batch response")
+                                                 End Using
+                                             End Using
+                                         Catch ex As OperationCanceledException
+                                             Throw
+                                         Catch ex As Exception
+                                             Debug.WriteLine($"[LibreTranslate] Batch call failed: {ex.Message}, falling back to sequential.")
+                                             Return (Nothing, $"LibreTranslate unreachable ({endpoint}): {ex.Message}")
+                                         End Try
+                                     End Function,
+                cancellationToken:=cancellationToken)
         End Function
 
         Public Async Function TestConnectionAsync(cancellationToken As CancellationToken) As Task(Of TranslationTestResult) Implements ITranslationProvider.TestConnectionAsync
@@ -647,16 +956,59 @@ Imports System.Threading.Tasks
         End Function
 
         Public Async Function TranslateBatchAsync(texts As List(Of String), targetLang As String, cancellationToken As CancellationToken) As Task(Of TranslationBatchResult) Implements ITranslationProvider.TranslateBatchAsync
-            If texts Is Nothing OrElse texts.Count = 0 Then
-                Return TranslationBatchResult.Succeeded(New List(Of String)())
-            End If
+            ' Prefer structured JSON batching with explicit item IDs, falling back to 1-by-1 on any mismatch or HTTP error.
+            Return Await BatchTranslationPolicy.ExecuteChunkedBatchAsync(
+                Me,
+                texts,
+                targetLang,
+                maxChunkChars:=1500,
+                maxChunkItems:=10,
+                chunkDelayMs:=0,
+                fallbackDelayMs:=0,
+                translateChunkAsync:=Async Function(chunkTexts, ct)
+                                         Dim endpoint = NormalizeEndpoint()
+                                         Try
+                                             Dim structuredInput = BatchTranslationPolicy.BuildStructuredBatchPayload(chunkTexts)
+                                             Dim promptText = $"Translate each item's ""text"" field into target language code '{targetLang}'. Return ONLY a valid JSON array of objects in the exact form [{{""id"":0,""translation"":""...""}}] preserving every ""id"" (0 to {chunkTexts.Count - 1}) and with NO explanations:{vbLf}{structuredInput}"
+                                             Dim payload As New Dictionary(Of String, Object) From {
+                                                 {"model", Model},
+                                                 {"prompt", promptText},
+                                                 {"stream", False},
+                                                 {"options", New Dictionary(Of String, Object) From {
+                                                     {"temperature", 0.1}
+                                                 }}
+                                             }
 
-            Dim results As New List(Of String)()
-            For Each item In texts
-                Dim res = Await TranslateSingleAsync(item, targetLang, cancellationToken)
-                results.Add(If(res.Success, res.TranslatedText, item))
-            Next
-            Return TranslationBatchResult.Succeeded(results)
+                                             Dim jsonBody = JsonSerializer.Serialize(payload)
+                                             Using content As New StringContent(jsonBody, Encoding.UTF8, "application/json")
+                                                 Using response = Await _httpClient.PostAsync(endpoint, content, ct)
+                                                     Dim respText = Await response.Content.ReadAsStringAsync(ct)
+                                                     If Not response.IsSuccessStatusCode Then
+                                                         Return (Nothing, $"Ollama HTTP {CInt(response.StatusCode)}: {respText}")
+                                                     End If
+
+                                                     Using doc = JsonDocument.Parse(respText)
+                                                         Dim root = doc.RootElement
+                                                         Dim respElement As JsonElement = Nothing
+                                                         If root.TryGetProperty("response", respElement) AndAlso respElement.ValueKind = JsonValueKind.String Then
+                                                             Dim rawTrans = respElement.GetString()
+                                                             Dim parsed As List(Of String) = Nothing
+                                                             If BatchTranslationPolicy.TryParseStructuredBatchResponse(rawTrans, chunkTexts.Count, parsed) Then
+                                                                 Return (parsed, Nothing)
+                                                             End If
+                                                         End If
+                                                     End Using
+                                                     Return (Nothing, "Invalid Ollama structured batch response")
+                                                 End Using
+                                             End Using
+                                         Catch ex As OperationCanceledException
+                                             Throw
+                                         Catch ex As Exception
+                                             Debug.WriteLine($"[Ollama] Structured batch failed: {ex.Message}, falling back to sequential.")
+                                             Return (Nothing, $"Ollama unreachable ({endpoint}): {ex.Message}")
+                                         End Try
+                                     End Function,
+                cancellationToken:=cancellationToken)
         End Function
 
         Public Async Function TestConnectionAsync(cancellationToken As CancellationToken) As Task(Of TranslationTestResult) Implements ITranslationProvider.TestConnectionAsync
@@ -801,16 +1153,74 @@ Imports System.Threading.Tasks
         End Function
 
         Public Async Function TranslateBatchAsync(texts As List(Of String), targetLang As String, cancellationToken As CancellationToken) As Task(Of TranslationBatchResult) Implements ITranslationProvider.TranslateBatchAsync
-            If texts Is Nothing OrElse texts.Count = 0 Then
-                Return TranslationBatchResult.Succeeded(New List(Of String)())
-            End If
+            ' Prefer structured JSON batching with explicit item IDs, falling back to 1-by-1 on any mismatch or HTTP error.
+            Return Await BatchTranslationPolicy.ExecuteChunkedBatchAsync(
+                Me,
+                texts,
+                targetLang,
+                maxChunkChars:=1500,
+                maxChunkItems:=10,
+                chunkDelayMs:=0,
+                fallbackDelayMs:=0,
+                translateChunkAsync:=Async Function(chunkTexts, ct)
+                                         Dim endpoint = NormalizeChatEndpoint()
+                                         Try
+                                             Dim structuredInput = BatchTranslationPolicy.BuildStructuredBatchPayload(chunkTexts)
+                                             Dim payload As New Dictionary(Of String, Object) From {
+                                                 {"model", Model},
+                                                 {"messages", New Object() {
+                                                     New Dictionary(Of String, String) From {
+                                                         {"role", "system"},
+                                                         {"content", $"You are a translation engine. Translate each item's ""text"" into target language code '{targetLang}'. Output ONLY a valid JSON array of objects [{{""id"":0,""translation"":""...""}}] preserving every ""id"" (0 to {chunkTexts.Count - 1}) with NO extra text or markdown."}
+                                                     },
+                                                     New Dictionary(Of String, String) From {
+                                                         {"role", "user"},
+                                                         {"content", structuredInput}
+                                                     }
+                                                 }},
+                                                 {"temperature", 0.1}
+                                             }
 
-            Dim results As New List(Of String)()
-            For Each item In texts
-                Dim res = Await TranslateSingleAsync(item, targetLang, cancellationToken)
-                results.Add(If(res.Success, res.TranslatedText, item))
-            Next
-            Return TranslationBatchResult.Succeeded(results)
+                                             Dim jsonBody = JsonSerializer.Serialize(payload)
+                                             Using req As New HttpRequestMessage(HttpMethod.Post, endpoint)
+                                                 req.Content = New StringContent(jsonBody, Encoding.UTF8, "application/json")
+                                                 If Not String.IsNullOrEmpty(ApiKey) Then
+                                                     req.Headers.Authorization = New AuthenticationHeaderValue("Bearer", ApiKey)
+                                                 End If
+
+                                                 Using response = Await _httpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct)
+                                                     Dim respText = Await response.Content.ReadAsStringAsync(ct)
+                                                     If Not response.IsSuccessStatusCode Then
+                                                         Return (Nothing, $"OpenAI API HTTP {CInt(response.StatusCode)}: {respText}")
+                                                     End If
+
+                                                     Using doc = JsonDocument.Parse(respText)
+                                                         Dim root = doc.RootElement
+                                                         Dim choices As JsonElement = Nothing
+                                                         If root.TryGetProperty("choices", choices) AndAlso choices.ValueKind = JsonValueKind.Array AndAlso choices.GetArrayLength() > 0 Then
+                                                             Dim firstChoice = choices(0)
+                                                             Dim msg As JsonElement = Nothing
+                                                             Dim contentEl As JsonElement = Nothing
+                                                             If firstChoice.TryGetProperty("message", msg) AndAlso msg.TryGetProperty("content", contentEl) AndAlso contentEl.ValueKind = JsonValueKind.String Then
+                                                                 Dim rawTrans = contentEl.GetString()
+                                                                 Dim parsed As List(Of String) = Nothing
+                                                                 If BatchTranslationPolicy.TryParseStructuredBatchResponse(rawTrans, chunkTexts.Count, parsed) Then
+                                                                     Return (parsed, Nothing)
+                                                                 End If
+                                                             End If
+                                                         End If
+                                                     End Using
+                                                     Return (Nothing, "Invalid OpenAI structured batch response")
+                                                 End Using
+                                             End Using
+                                         Catch ex As OperationCanceledException
+                                             Throw
+                                         Catch ex As Exception
+                                             Debug.WriteLine($"[OpenAI] Structured batch failed: {ex.Message}, falling back to sequential.")
+                                             Return (Nothing, $"OpenAI API unreachable ({endpoint}): {ex.Message}")
+                                         End Try
+                                     End Function,
+                cancellationToken:=cancellationToken)
         End Function
 
         Public Async Function TestConnectionAsync(cancellationToken As CancellationToken) As Task(Of TranslationTestResult) Implements ITranslationProvider.TestConnectionAsync

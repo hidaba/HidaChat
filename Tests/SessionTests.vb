@@ -61,6 +61,51 @@ Public Class MockConnectionProbeHandler
     End Function
 End Class
 
+Public Class MockCustomBatchProvider
+    Implements ITranslationProvider
+
+    Private ReadOnly _batchResponder As Func(Of List(Of String), Task(Of TranslationBatchResult))
+    Private ReadOnly _singleResponder As Func(Of String, Task(Of TranslationResult))
+
+    Public Sub New(
+        batchResponder As Func(Of List(Of String), Task(Of TranslationBatchResult)),
+        singleResponder As Func(Of String, Task(Of TranslationResult))
+    )
+        _batchResponder = batchResponder
+        _singleResponder = singleResponder
+    End Sub
+
+    Public ReadOnly Property Id As String Implements ITranslationProvider.Id
+        Get
+            Return "mock-batch"
+        End Get
+    End Property
+
+    Public ReadOnly Property DisplayName As String Implements ITranslationProvider.DisplayName
+        Get
+            Return "Mock Batch Provider"
+        End Get
+    End Property
+
+    Public ReadOnly Property IsSelfHosted As Boolean Implements ITranslationProvider.IsSelfHosted
+        Get
+            Return True
+        End Get
+    End Property
+
+    Public Function TranslateSingleAsync(text As String, targetLang As String, cancellationToken As CancellationToken) As Task(Of TranslationResult) Implements ITranslationProvider.TranslateSingleAsync
+        Return _singleResponder(text)
+    End Function
+
+    Public Function TranslateBatchAsync(texts As List(Of String), targetLang As String, cancellationToken As CancellationToken) As Task(Of TranslationBatchResult) Implements ITranslationProvider.TranslateBatchAsync
+        Return _batchResponder(texts)
+    End Function
+
+    Public Function TestConnectionAsync(cancellationToken As CancellationToken) As Task(Of TranslationTestResult) Implements ITranslationProvider.TestConnectionAsync
+        Return Task.FromResult(TranslationTestResult.Succeeded(1, "OK"))
+    End Function
+End Class
+
 Module SessionTests
     Private _checks As Integer
 
@@ -439,6 +484,8 @@ Module SessionTests
             Await TestUpdateIntegrityPolicyAsync()
             Await TestUpdateCheckPolicyAsync()
             Await TestSemVerAndBetaSelectionAsync()
+            Await TestBatchTranslationIntegrityAsync()
+            Await TestProfileCleanupAsync()
         Finally
             NetworkProfileSync.ReleaseSessionLock("unit")
             Directory.Delete(testRoot, recursive:=True)
@@ -3402,5 +3449,454 @@ Module SessionTests
                   selectedSuffixRelease.Version = "1.2.3-beta10",
                   "Beta release list selects v1.2.3-beta10 over v1.2.3-beta9")
         End Using
+    End Function
+
+    Private Async Function TestBatchTranslationIntegrityAsync() As Task
+        ' 1. Structured JSON batch parsing & ID validation (TASK-0085)
+        Dim parsedStructured As List(Of String) = Nothing
+        Dim outOfOrderJson = "[{""id"":1,""translation"":""Due""},{""id"":0,""translation"":""Uno""}]"
+        Check(BatchTranslationPolicy.TryParseStructuredBatchResponse(outOfOrderJson, 2, parsedStructured) AndAlso
+              parsedStructured.Count = 2 AndAlso
+              parsedStructured(0) = "Uno" AndAlso
+              parsedStructured(1) = "Due",
+              "TryParseStructuredBatchResponse aligns out-of-order JSON items by id")
+
+        Dim wrappedFenceJson = "```json" & vbLf & "{""translations"":[{""id"":0,""translation"":""Ciao""},{""id"":1,""translation"":""Mondo""}]}" & vbLf & "```"
+        Check(BatchTranslationPolicy.TryParseStructuredBatchResponse(wrappedFenceJson, 2, parsedStructured) AndAlso
+              parsedStructured(0) = "Ciao" AndAlso parsedStructured(1) = "Mondo",
+              "TryParseStructuredBatchResponse unwraps markdown fence and translations object")
+
+        Check(Not BatchTranslationPolicy.TryParseStructuredBatchResponse("[{""id"":0,""translation"":""OnlyOne""}]", 2, parsedStructured),
+              "TryParseStructuredBatchResponse rejects wrong item count")
+        Check(Not BatchTranslationPolicy.TryParseStructuredBatchResponse("[{""id"":0,""translation"":""A""},{""id"":0,""translation"":""B""}]", 2, parsedStructured),
+              "TryParseStructuredBatchResponse rejects duplicate item ids")
+        Check(Not BatchTranslationPolicy.TryParseStructuredBatchResponse("[{""id"":0,""translation"":""A""},{""id"":2,""translation"":""B""}]", 2, parsedStructured),
+              "TryParseStructuredBatchResponse rejects out-of-range item id")
+        Check(Not BatchTranslationPolicy.TryParseStructuredBatchResponse("not valid json", 2, parsedStructured),
+              "TryParseStructuredBatchResponse rejects malformed JSON")
+
+        ' 2. Textual separator collision and split integrity checks (TASK-0085)
+        Check(BatchTranslationPolicy.HasSeparatorCollision({"hello ### world", "ok"}, vbLf & "###" & vbLf),
+              "HasSeparatorCollision detects ### inside message")
+        Check(BatchTranslationPolicy.HasSeparatorCollision({"hello # # # world", "ok"}, vbLf & "###" & vbLf),
+              "HasSeparatorCollision detects spaced # # # inside message")
+
+        Dim splitParts As List(Of String) = Nothing
+        Check(BatchTranslationPolicy.TrySplitBatchResponse("Ciao" & vbLf & "###" & vbLf & "Mondo", 2, {"Hello", "World"}, splitParts) AndAlso
+              splitParts(0) = "Ciao" AndAlso splitParts(1) = "Mondo",
+              "TrySplitBatchResponse splits clean batch response")
+        Check(Not BatchTranslationPolicy.TrySplitBatchResponse("Ciao" & vbLf & "# # #" & vbLf & "Mondo", 2, {"Hello", "World"}, splitParts),
+              "TrySplitBatchResponse rejects altered # # # separator")
+        Check(Not BatchTranslationPolicy.TrySplitBatchResponse("Ciao" & vbLf & "##" & vbLf & "Mondo", 2, {"Hello", "World"}, splitParts),
+              "TrySplitBatchResponse rejects altered ## separator")
+        Check(Not BatchTranslationPolicy.TrySplitBatchResponse("Ciao" & vbLf & "####" & vbLf & "Mondo", 2, {"Hello", "World"}, splitParts),
+              "TrySplitBatchResponse rejects altered #### separator")
+        Check(Not BatchTranslationPolicy.TrySplitBatchResponse("Alfa ### extra" & vbLf & "# # #" & vbLf & "Beta", 2, {"Alpha", "Beta"}, splitParts),
+              "TrySplitBatchResponse rejects residual ### combined with altered # # # separator")
+        Check(Not BatchTranslationPolicy.TrySplitBatchResponse("Ciao" & vbLf & "###" & vbLf, 2, {"Hello", "World"}, splitParts),
+              "TrySplitBatchResponse rejects empty translated part for non-empty input")
+
+        ' 3. Acceptance Test: Messages containing ### fall back to individual calls and cache accurately
+        Dim hashMsgInputs As New List(Of String) From {"First ### message", "Second message"}
+        Dim hashHandler As New MockConnectionProbeHandler(Function(req, ct)
+            Dim query = Uri.UnescapeDataString(req.RequestUri.Query)
+            Dim reply As String
+            If query.Contains("First ### message") AndAlso query.Contains("Second message") Then
+                ' Should never happen because HasSeparatorCollision prevents joining
+                reply = "[""WRONG_JOINED"",""it""]"
+            ElseIf query.Contains("First ### message") Then
+                reply = "[[""Primo ### messaggio"",""en""]]"
+            ElseIf query.Contains("Second message") Then
+                reply = "[[""Secondo messaggio"",""en""]]"
+            Else
+                reply = "[[""Unknown"",""en""]]"
+            End If
+            Return Task.FromResult(New HttpResponseMessage(HttpStatusCode.OK) With {
+                .Content = New StringContent(reply, System.Text.Encoding.UTF8, "application/json")
+            })
+        End Function)
+        Using hashClient As New HttpClient(hashHandler)
+            Dim svc = TranslationCacheService.CreateForTesting("it")
+            svc.PrivacyConsentAccepted = True
+            svc.ActiveProvider = New GoogleTranslationProvider(hashClient)
+
+            Dim res = Await svc.TranslateBatchDetailedAsync(hashMsgInputs, "it")
+            Check(res.Success AndAlso res.Translations.Count = 2, "Batch with ### message succeeds via individual fallback")
+            Check(res.Translations(0) = "Primo ### messaggio" AndAlso res.Translations(1) = "Secondo messaggio",
+                  "Batch with ### message preserves exact 1-to-1 alignment")
+            Check(hashHandler.RecordedRequests.Count = 2, "Batch with ### skips joined request and runs 2 individual calls")
+
+            Dim cached0 As String = Nothing
+            Dim cached1 As String = Nothing
+            Check(svc.TryGetCachedMessage("First ### message", "it", cached0) AndAlso cached0 = "Primo ### messaggio",
+                  "Cache stores exact translation for message containing ###")
+            Check(svc.TryGetCachedMessage("Second message", "it", cached1) AndAlso cached1 = "Secondo messaggio",
+                  "Cache stores exact translation for sibling message without index shift")
+        End Using
+
+        ' 4. Acceptance Test: Altered separator in batch response triggers fallback without caching misaligned parts
+        Dim alteredSepHandler As New MockConnectionProbeHandler(Function(req, ct)
+            Dim query = Uri.UnescapeDataString(req.RequestUri.Query)
+            Dim reply As String
+            If query.Contains("###") Then
+                ' Simulated altered separator from Google Translate
+                reply = "[[""Alfa\n# # #\nBeta"",""en""]]"
+            ElseIf query.Contains("q=Alpha") Then
+                reply = "[[""Alfa"",""en""]]"
+            ElseIf query.Contains("q=Beta") Then
+                reply = "[[""BetaTradotta"",""en""]]"
+            Else
+                reply = "[[""Unexpected"",""en""]]"
+            End If
+            Return Task.FromResult(New HttpResponseMessage(HttpStatusCode.OK) With {
+                .Content = New StringContent(reply, System.Text.Encoding.UTF8, "application/json")
+            })
+        End Function)
+        Using alteredClient As New HttpClient(alteredSepHandler)
+            Dim svc = TranslationCacheService.CreateForTesting("it")
+            svc.PrivacyConsentAccepted = True
+            svc.ActiveProvider = New GoogleTranslationProvider(alteredClient)
+
+            Dim res = Await svc.TranslateBatchDetailedAsync(New List(Of String) From {"Alpha", "Beta"}, "it")
+            Check(res.Success AndAlso res.Translations(0) = "Alfa" AndAlso res.Translations(1) = "BetaTradotta",
+                  "Altered separator falls back to 1-by-1 and recovers accurate translations")
+            Dim cA As String = Nothing
+            Dim cB As String = Nothing
+            Check(svc.TryGetCachedMessage("Alpha", "it", cA) AndAlso cA = "Alfa" AndAlso
+                  svc.TryGetCachedMessage("Beta", "it", cB) AndAlso cB = "BetaTradotta",
+                  "Cache does not store ambiguous altered-separator batch string")
+        End Using
+
+        ' 5. Acceptance Test: HTTP errors must not corrupt existing cache or insert failed placeholders
+        Dim httpErrHandler As New MockConnectionProbeHandler(Function(req, ct)
+            Return Task.FromResult(New HttpResponseMessage(HttpStatusCode.InternalServerError) With {
+                .Content = New StringContent("Upstream failure")
+            })
+        End Function)
+        Using httpErrClient As New HttpClient(httpErrHandler)
+            Dim svc = TranslationCacheService.CreateForTesting("it")
+            svc.PrivacyConsentAccepted = True
+            svc.ActiveProvider = New GoogleTranslationProvider(httpErrClient)
+            svc.CacheMessage("AlreadyCached", "GiaInCache", "it")
+
+            Dim errRes = Await svc.TranslateBatchDetailedAsync(New List(Of String) From {"AlreadyCached", "FailMsg1", "FailMsg2"}, "it")
+            Check(Not errRes.Success, "HTTP 500 across uncached items reports batch failure")
+            Check(errRes.Translations(0) = "GiaInCache" AndAlso errRes.Translations(1) = "FailMsg1" AndAlso errRes.Translations(2) = "FailMsg2",
+                  "HTTP error preserves cached entry and original texts for failed items")
+            Dim existingCached As String = Nothing
+            Dim fail1Cached As String = Nothing
+            Dim fail2Cached As String = Nothing
+            Check(svc.TryGetCachedMessage("AlreadyCached", "it", existingCached) AndAlso existingCached = "GiaInCache",
+                  "Existing cache entry remains uncorrupted after HTTP error")
+            Check(Not svc.TryGetCachedMessage("FailMsg1", "it", fail1Cached) AndAlso
+                  Not svc.TryGetCachedMessage("FailMsg2", "it", fail2Cached),
+                  "Failed HTTP items are never inserted into cache")
+        End Using
+
+        ' 6. Partial HTTP failure in fallback: succeeded item caches, failed item does not
+        Dim partialErrHandler As New MockConnectionProbeHandler(Function(req, ct)
+            Dim query = Uri.UnescapeDataString(req.RequestUri.Query)
+            If query.Contains("Good ### Msg") Then
+                Return Task.FromResult(New HttpResponseMessage(HttpStatusCode.OK) With {
+                    .Content = New StringContent("[[""Buon ### Messaggio"",""en""]]", System.Text.Encoding.UTF8, "application/json")
+                })
+            End If
+            Return Task.FromResult(New HttpResponseMessage(HttpStatusCode.ServiceUnavailable) With {
+                .Content = New StringContent("Service Unavailable")
+            })
+        End Function)
+        Using partialErrClient As New HttpClient(partialErrHandler)
+            Dim svc = TranslationCacheService.CreateForTesting("it")
+            svc.PrivacyConsentAccepted = True
+            svc.ActiveProvider = New GoogleTranslationProvider(partialErrClient)
+
+            Dim partialRes = Await svc.TranslateBatchDetailedAsync(New List(Of String) From {"Good ### Msg", "BrokenMsg"}, "it")
+            Check(partialRes.Success AndAlso partialRes.Translations(0) = "Buon ### Messaggio" AndAlso partialRes.Translations(1) = "BrokenMsg",
+                  "Partial HTTP failure returns translated text for succeeded item and original for failed item")
+            Dim cGood As String = Nothing
+            Dim cBroken As String = Nothing
+            Check(svc.TryGetCachedMessage("Good ### Msg", "it", cGood) AndAlso cGood = "Buon ### Messaggio",
+                  "Succeeded item in partial fallback is cached")
+            Check(Not svc.TryGetCachedMessage("BrokenMsg", "it", cBroken),
+                  "Failed HTTP item in partial fallback is not cached")
+        End Using
+
+        ' 7. OpenAI structured JSON batch with item identifiers & malformed fallback
+        Dim openAiCallCount As Integer = 0
+        Dim openAiHandler As New MockConnectionProbeHandler(Function(req, ct)
+            openAiCallCount += 1
+            Dim payloadJson = "{""choices"":[{""message"":{""content"":""[{\""id\"":1,\""translation\"":\""Mondo\""},{\""id\"":0,\""translation\"":\""Ciao\""}]""}}]}"
+            Return Task.FromResult(New HttpResponseMessage(HttpStatusCode.OK) With {
+                .Content = New StringContent(payloadJson, System.Text.Encoding.UTF8, "application/json")
+            })
+        End Function)
+        Using openAiClient As New HttpClient(openAiHandler)
+            Dim svc = TranslationCacheService.CreateForTesting("it")
+            svc.PrivacyConsentAccepted = True
+            svc.ActiveProvider = New OpenAiTranslationProvider("http://localhost:1234/v1", "", "gpt-4o-mini", openAiClient)
+
+            Dim oaiRes = Await svc.TranslateBatchDetailedAsync(New List(Of String) From {"Hello", "World"}, "it")
+            Check(oaiRes.Success AndAlso openAiCallCount = 1 AndAlso oaiRes.Translations(0) = "Ciao" AndAlso oaiRes.Translations(1) = "Mondo",
+                  "OpenAiTranslationProvider translates batch in 1 structured JSON call aligned by id")
+            Dim cOai0 As String = Nothing
+            Dim cOai1 As String = Nothing
+            Check(svc.TryGetCachedMessage("Hello", "it", cOai0) AndAlso cOai0 = "Ciao" AndAlso
+                  svc.TryGetCachedMessage("World", "it", cOai1) AndAlso cOai1 = "Mondo",
+                  "OpenAI structured batch caches translations aligned by item id")
+        End Using
+
+        ' 8. Custom provider returning mismatched batch count triggers 1-by-1 fallback in TranslationCacheService
+        Dim mockSvc = TranslationCacheService.CreateForTesting("it")
+        mockSvc.PrivacyConsentAccepted = True
+        mockSvc.ActiveProvider = New MockCustomBatchProvider(
+            batchResponder:=Function(items) Task.FromResult(TranslationBatchResult.Succeeded(New List(Of String) From {"ONLY_ONE"})),
+            singleResponder:=Function(item)
+                                 If item = "B" Then Return Task.FromResult(TranslationResult.Failed("HTTP 502", item))
+                                 Return Task.FromResult(TranslationResult.Succeeded("Translated_" & item))
+                             End Function)
+        Dim mockRes = Await mockSvc.TranslateBatchDetailedAsync(New List(Of String) From {"A", "B", ""}, "it")
+        Check(mockRes.Success AndAlso mockRes.Translations(0) = "Translated_A" AndAlso mockRes.Translations(1) = "B" AndAlso mockRes.Translations(2) = "",
+              "TranslationCacheService rejects mismatched batch count, skips empty items, and falls back 1-by-1")
+        Dim cMockA As String = Nothing
+        Dim cMockB As String = Nothing
+        Dim cMockWrong As String = Nothing
+        Check(mockSvc.TryGetCachedMessage("A", "it", cMockA) AndAlso cMockA = "Translated_A",
+              "Verified single fallback result is cached")
+        Check(Not mockSvc.TryGetCachedMessage("B", "it", cMockB) AndAlso
+              Not mockSvc.TryGetCachedMessage("ONLY_ONE", "it", cMockWrong),
+              "Mismatched batch output and failed single fallback never enter cache")
+    End Function
+
+    Private NotInheritable Class TrackingSynchronizationContext
+        Inherits SynchronizationContext
+
+        Public Property PostCount As Integer = 0
+        Public Property SendCount As Integer = 0
+
+        Public Overrides Sub Post(d As SendOrPostCallback, state As Object)
+            Interlocked.Increment(PostCount)
+            MyBase.Post(d, state)
+        End Sub
+
+        Public Overrides Sub Send(d As SendOrPostCallback, state As Object)
+            Interlocked.Increment(SendCount)
+            MyBase.Send(d, state)
+        End Sub
+    End Class
+
+    Private Sub PopulateSyntheticProfileFiles(rootDir As String, fileCount As Integer)
+        Dim subDirs = {
+            Path.Combine(rootDir, "Cache"),
+            Path.Combine(rootDir, "IndexedDB", "https_web.whatsapp.com_0.indexeddb.leveldb"),
+            Path.Combine(rootDir, "blob_storage")
+        }
+        For Each sd In subDirs
+            Directory.CreateDirectory(sd)
+        Next
+        For i As Integer = 0 To fileCount - 1
+            Dim targetDir = subDirs(i Mod subDirs.Length)
+            File.WriteAllText(Path.Combine(targetDir, $"f_{i:D5}.dat"), "x")
+        Next
+    End Sub
+
+    Private Async Function TestProfileCleanupAsync() As Task
+        ' 1. Progressive backoff calculations
+        Check(ProfileCleanupPolicy.ComputeProgressiveBackoffDelayMs(1, 50, 500) = 0,
+              "Progressive backoff attempt 1 is 0 ms")
+        Check(ProfileCleanupPolicy.ComputeProgressiveBackoffDelayMs(2, 50, 500) = 50,
+              "Progressive backoff attempt 2 is baseDelayMs (50 ms)")
+        Check(ProfileCleanupPolicy.ComputeProgressiveBackoffDelayMs(3, 50, 500) = 100,
+              "Progressive backoff attempt 3 doubles to 100 ms")
+        Check(ProfileCleanupPolicy.ComputeProgressiveBackoffDelayMs(4, 50, 500) = 200,
+              "Progressive backoff attempt 4 doubles to 200 ms")
+        Check(ProfileCleanupPolicy.ComputeProgressiveBackoffDelayMs(8, 50, 500) = 500,
+              "Progressive backoff clamps to maxDelayMs (500 ms)")
+
+        ' 2. DeleteDirectoryWithRetryAsync edge cases and locked-file progressive retry
+        Check(Await ProfileCleanupPolicy.DeleteDirectoryWithRetryAsync(Nothing),
+              "DeleteDirectoryWithRetryAsync returns True for null path")
+        Check(Await ProfileCleanupPolicy.DeleteDirectoryWithRetryAsync(Path.Combine(Path.GetTempPath(), "NonExistent_" & Guid.NewGuid().ToString("N"))),
+              "DeleteDirectoryWithRetryAsync returns True for non-existent path")
+
+        Dim testRoot = Path.Combine(Path.GetTempPath(), "HidaChat_Task96_Test_" & Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(testRoot)
+        Try
+            ' 2a. Transient lock released asynchronously during retry backoff
+            Dim lockedDir = Path.Combine(testRoot, "LockedRetryDir")
+            Directory.CreateDirectory(lockedDir)
+            Dim lockedFile = Path.Combine(lockedDir, "LOCK")
+            Dim lockStream As New FileStream(lockedFile, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None)
+            Dim releaseTask = Task.Run(Async Function()
+                                           Await Task.Delay(90).ConfigureAwait(False)
+                                           lockStream.Dispose()
+                                       End Function)
+
+            Dim prevCtx = SynchronizationContext.Current
+            Dim retryCtx As New TrackingSynchronizationContext()
+            SynchronizationContext.SetSynchronizationContext(retryCtx)
+            Dim retrySucceeded As Boolean
+            Try
+                retrySucceeded = Await ProfileCleanupPolicy.DeleteDirectoryWithRetryAsync(
+                    lockedDir, maxAttempts:=6, baseDelayMs:=40, maxDelayMs:=400).ConfigureAwait(False)
+            Finally
+                SynchronizationContext.SetSynchronizationContext(prevCtx)
+            End Try
+            Await releaseTask
+            Check(retrySucceeded AndAlso Not Directory.Exists(lockedDir),
+                  "DeleteDirectoryWithRetryAsync deletes transiently locked directory via progressive backoff")
+            Check(retryCtx.PostCount = 0 AndAlso retryCtx.SendCount = 0,
+                  "DeleteDirectoryWithRetryAsync never posts back onto caller SynchronizationContext")
+
+            ' 2b. Persistent lock exhausts retries gracefully without throwing
+            Dim permLockedDir = Path.Combine(testRoot, "PermLockedDir")
+            Directory.CreateDirectory(permLockedDir)
+            Using permLock As New FileStream(Path.Combine(permLockedDir, "LOCK"), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None)
+                Dim permResult = Await ProfileCleanupPolicy.DeleteDirectoryWithRetryAsync(
+                    permLockedDir, maxAttempts:=2, baseDelayMs:=15, maxDelayMs:=50)
+                Check(Not permResult AndAlso Directory.Exists(permLockedDir),
+                      "DeleteDirectoryWithRetryAsync returns False gracefully when lock persists")
+            End Using
+
+            ' 3. Acceptance Test: thousands of files in orphan/expired profiles, off UI thread, non-blocking & safe
+            Dim sharedDir = Path.Combine(testRoot, "data_webview")
+            Dim ebDir = Path.Combine(sharedDir, ProfileIsolationPolicy.SharedEbWebViewFolder)
+            Dim trashDir = Path.Combine(sharedDir, "_trash")
+            Dim stagingDir = Path.Combine(testRoot, "local_staging")
+            Dim stagingEbDir = Path.Combine(stagingDir, ProfileIsolationPolicy.SharedEbWebViewFolder)
+            Directory.CreateDirectory(ebDir)
+            Directory.CreateDirectory(trashDir)
+            Directory.CreateDirectory(stagingEbDir)
+
+            ' Active profiles & system/protected folders that must stay 100% intact
+            Dim activeLegacy = Path.Combine(sharedDir, "WV2Profile_acc_active")
+            PopulateSyntheticProfileFiles(activeLegacy, 10)
+            Dim activeNative = Path.Combine(ebDir, ProfileIsolationPolicy.GetNativeProfileFolderName("account_2"))
+            PopulateSyntheticProfileFiles(activeNative, 10)
+            Dim ebDefault = Path.Combine(ebDir, "Default")
+            Directory.CreateDirectory(ebDefault)
+            File.WriteAllText(Path.Combine(ebDefault, "Preferences"), "{}")
+
+            Dim protectedFolders = {
+                Path.Combine(sharedDir, "WV2Profile_"),
+                Path.Combine(sharedDir, "WV2Profile_acc_active.bak"),
+                Path.Combine(sharedDir, "WV2Profile_acc_active.previous"),
+                Path.Combine(sharedDir, "WV2Profile_acc_active.migrated"),
+                Path.Combine(sharedDir, "WV2Profile_acc_active_Snapshot"),
+                Path.Combine(sharedDir, "WV2Profile_acc_active.incoming-abc")
+            }
+            For Each pf In protectedFolders
+                Directory.CreateDirectory(pf)
+                File.WriteAllText(Path.Combine(pf, "keep.txt"), "keep")
+            Next
+
+            ' Orphan profiles with thousands of files (LevelDB / Cache / Blob simulation)
+            Dim orphanLegacyBig = Path.Combine(sharedDir, "WV2Profile_orphan_big")
+            PopulateSyntheticProfileFiles(orphanLegacyBig, 2500)
+            Dim orphanNativeBig = Path.Combine(ebDir, "wv2profile_orphan_native")
+            PopulateSyntheticProfileFiles(orphanNativeBig, 1000)
+
+            ' Expired (>24h) and recent (<24h) trash folders
+            Dim expiredTrash = Path.Combine(trashDir, "WV2Profile_old_trash_20261201")
+            PopulateSyntheticProfileFiles(expiredTrash, 1000)
+            Directory.SetLastWriteTimeUtc(expiredTrash, DateTime.UtcNow.AddHours(-26))
+
+            Dim recentTrash = Path.Combine(trashDir, "WV2Profile_recent_trash_20261214")
+            Directory.CreateDirectory(recentTrash)
+            File.WriteAllText(Path.Combine(recentTrash, "recent.txt"), "keep_24h")
+            Directory.SetLastWriteTimeUtc(recentTrash, DateTime.UtcNow.AddMinutes(-30))
+
+            ' Local network staging active + orphan (with temporary lock on orphan staging)
+            Dim activeStaging = Path.Combine(stagingDir, "WV2Profile_acc_active")
+            Directory.CreateDirectory(activeStaging)
+            File.WriteAllText(Path.Combine(activeStaging, "cookies.db"), "active_staging")
+
+            Dim orphanStaging = Path.Combine(stagingDir, "WV2Profile_orphan_stage")
+            PopulateSyntheticProfileFiles(orphanStaging, 200)
+            Dim stageLockStream As New FileStream(Path.Combine(orphanStaging, "LOCK"), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None)
+            Dim releaseStageTask = Task.Run(Async Function()
+                                                Await Task.Delay(80).ConfigureAwait(False)
+                                                stageLockStream.Dispose()
+                                            End Function)
+
+            Dim orphanNativeStaging = Path.Combine(stagingEbDir, "wv2profile_orphan_stage_native")
+            PopulateSyntheticProfileFiles(orphanNativeStaging, 100)
+
+            ' 3a. Verify loadFailed=True strictly inhibits all moves/deletions
+            Dim inhibitedResult = Await ProfileCleanupPolicy.CleanupUnusedProfilesAsync(
+                sharedDir:=sharedDir,
+                activeIds:={"acc_active", "account_2"},
+                loadFailed:=True,
+                isRunningOnNetwork:=True,
+                localStagingBaseDir:=stagingDir,
+                baseDeleteDelayMs:=25)
+            Check(inhibitedResult.Inhibited AndAlso
+                  Directory.Exists(orphanLegacyBig) AndAlso
+                  Directory.Exists(expiredTrash) AndAlso
+                  Directory.Exists(orphanNativeStaging),
+                  "CleanupUnusedProfilesAsync strictly inhibits all filesystem changes when loadFailed=True")
+
+            ' 3b. Run cleanup from caller thread with TrackingSynchronizationContext installed
+            Dim uiCtx As New TrackingSynchronizationContext()
+            Dim savedCtx = SynchronizationContext.Current
+            SynchronizationContext.SetSynchronizationContext(uiCtx)
+            Dim cleanupTask As Task(Of ProfileCleanupResult)
+            Try
+                cleanupTask = ProfileCleanupPolicy.CleanupUnusedProfilesAsync(
+                    sharedDir:=sharedDir,
+                    activeIds:={"acc_active", "account_2"},
+                    loadFailed:=False,
+                    isRunningOnNetwork:=True,
+                    localStagingBaseDir:=stagingDir,
+                    trashRetentionHours:=24.0,
+                    maxDeleteAttempts:=6,
+                    baseDeleteDelayMs:=35,
+                    maxDeleteDelayMs:=300)
+                Check(Not cleanupTask.IsCompleted,
+                      "CleanupUnusedProfilesAsync returns pending background Task immediately without synchronous UI blocking")
+            Finally
+                SynchronizationContext.SetSynchronizationContext(savedCtx)
+            End Try
+
+            Dim cleanupRes = Await cleanupTask
+            Await releaseStageTask
+
+            Check(uiCtx.PostCount = 0 AndAlso uiCtx.SendCount = 0,
+                  "CleanupUnusedProfilesAsync executes enumeration and deletion off caller SynchronizationContext")
+            Check(Not cleanupRes.Inhibited, "CleanupUnusedProfilesAsync ran without inhibition when loadFailed=False")
+            Check(cleanupRes.MovedToTrashCount = 2,
+                  $"CleanupUnusedProfilesAsync moved 2 orphan profiles (legacy + native) to _trash (actual={cleanupRes.MovedToTrashCount})")
+            Check(cleanupRes.ExpiredTrashDeletedCount = 1,
+                  $"CleanupUnusedProfilesAsync deleted 1 expired >24h trash profile (actual={cleanupRes.ExpiredTrashDeletedCount})")
+            Check(cleanupRes.StagingDeletedCount = 2,
+                  $"CleanupUnusedProfilesAsync deleted 2 orphan staging profiles with retry (actual={cleanupRes.StagingDeletedCount})")
+            Check(cleanupRes.FailedDeleteCount = 0,
+                  $"CleanupUnusedProfilesAsync had 0 failed deletions (actual={cleanupRes.FailedDeleteCount})")
+
+            Check(Directory.Exists(activeLegacy) AndAlso Directory.Exists(activeNative) AndAlso Directory.Exists(ebDefault),
+                  "Active profiles and EBWebView/Default remain 100% intact")
+            For Each pf In protectedFolders
+                Check(Directory.Exists(pf), $"Protected profile/backup folder remains intact: {Path.GetFileName(pf)}")
+            Next
+            Check(Not Directory.Exists(orphanLegacyBig) AndAlso Not Directory.Exists(orphanNativeBig),
+                  "Orphan legacy and native profiles were moved out of active profile locations")
+            Check(Not Directory.Exists(expiredTrash) AndAlso Directory.Exists(recentTrash),
+                  "Expired >24h trash folder deleted while recent <24h trash folder preserved")
+            Check(Directory.Exists(activeStaging) AndAlso Not Directory.Exists(orphanStaging) AndAlso Not Directory.Exists(orphanNativeStaging),
+                  "Active local staging preserved while orphan legacy & native staging deleted via retry")
+
+            ' 4. Verify CleanupExpiredTrashAsync helper directly
+            Dim expiredDirect = Path.Combine(trashDir, "WV2Profile_direct_expired")
+            Directory.CreateDirectory(expiredDirect)
+            File.WriteAllText(Path.Combine(expiredDirect, "data.bin"), "old")
+            Directory.SetLastWriteTimeUtc(expiredDirect, DateTime.UtcNow.AddHours(-30))
+            Dim directDeleted = Await ProfileCleanupPolicy.CleanupExpiredTrashAsync(sharedDir, retentionHours:=24.0, baseDelayMs:=20)
+            Check(directDeleted = 1 AndAlso Not Directory.Exists(expiredDirect) AndAlso Directory.Exists(recentTrash),
+                  "CleanupExpiredTrashAsync removes expired trash entries and keeps recent ones")
+        Finally
+            Try
+                If Directory.Exists(testRoot) Then Directory.Delete(testRoot, recursive:=True)
+            Catch
+            End Try
+        End Try
     End Function
 End Module

@@ -7,15 +7,6 @@
 
 ## Security, Sessions & Core Reliability
 
-- [ ] **TASK-0096** [Low] CleanupUnusedProfilesAsync performs synchronous recursive deletion on UI thread with potential startup freeze
-  - **File**: `AccountManager.vb` (`CleanupUnusedProfilesAsync` method)
-  - **Problem / Need**: Method has async signature, but when called directly or executing synchronous `Directory.Delete(..., True)` on the main thread during startup, it can freeze the UI when dealing with large Chromium profiles (thousands of cache, LevelDB, and blob files) or temporarily locked files.
-  - **Fix to Implement**:
-    - Run full enumeration and recursive deletion inside `Task.Run` off the UI thread.
-    - Use a retry helper with progressive backoff (e.g. `DeleteDirectoryWithRetryAsync`, similar to TODO #37 / #72) to handle temporary locks without blocking main window responsiveness.
-  - **Acceptance Test**: Create orphan profiles with thousands of files in profiles folder; on startup, UI must remain immediately responsive and freeze-free during background cleanup.
-  - **Priority**: P3 (Low severity) | **Impact**: Low-Medium | **Effort**: Low
-
 - [ ] **TASK-0098** [Low] Missing validity checks and null-safety in UpdateAccountNameAsync and RemoveAccountAsync
   - **File**: `AccountManager.vb` (`UpdateAccountNameAsync`, `RemoveAccountAsync` methods)
   - **Problem / Need**:
@@ -26,15 +17,6 @@
     - In `RemoveAccountAsync`, add null-safety check on `_currentAccount` before accessing `Id` property.
   - **Acceptance Test**: Verify attempts to rename an account with empty or duplicate name are ignored, and removing an account with null `_currentAccount` does not throw exceptions.
   - **Priority**: P3 (Low severity) | **Impact**: Low | **Effort**: Low
-
-## Bulk Messaging & Translation
-
-- [ ] **TASK-0085** [Medium] Batch translation can misalign translated text to wrong message
-  - **Files**: `Localization.vb`, approx lines 364–430, `TranslateBatchAsync()` method
-  - **Problem / Need**: Messages are joined with a textual separator `###` and subsequently split on the same separator. There is no verification that the returned count of parts matches the input message count. Mismatched associations are then stored in cache (e.g., message containing `###` shifts indices).
-  - **Fix to Implement**: Prefer structured responses with item identifiers. While using textual separators, check for collisions and part counts; fall back to individual translations upon mismatch without caching ambiguous results.
-  - **Acceptance Test**: Messages containing `###`, altered separators, and HTTP errors must not corrupt the cache.
-  - **Priority**: P2 (subsequent phase) | **Impact**: Medium | **Effort**: Low-Medium
 
 ## OTA Updates & Lifecycle
 

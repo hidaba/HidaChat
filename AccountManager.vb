@@ -269,12 +269,13 @@ Public Class AccountManager
                         Await SaveAccountsAsync(force:=True)
                     End If
 
-                    ' Pulizia non distruttiva dei profili non referenziati eseguita esclusivamente se la configurazione è valida
-                    ' e delegata a un task di background in Task.Run per non bloccare il thread UI all'avvio
-                    Dim activeIds = _accounts.Map(Function(a) a.Id).ToList()
-                    ' Do not automatically delete profiles based on a possibly incomplete settings list.
-
+                    ' Do not automatically delete live unreferenced profiles based on a possibly incomplete settings list.
                     ' No filesystem cleanup before browser ownership is known.
+                    ' Purge only expired (>24h) items already in _trash/ strictly off the UI thread.
+                    If Not AccountLoadSafetyPolicy.ShouldInhibitCleanup(_loadFailed) Then
+                        Dim sharedDirForTrash = AppAccounts.SharedDataDirectory
+                        Dim ignoreExpiredTrashTask = ProfileCleanupPolicy.CleanupExpiredTrashAsync(sharedDirForTrash)
+                    End If
                     
                     _currentAccount = _accounts.FirstOrDefault(Function(a) a.IsActive)
                     If _currentAccount Is Nothing AndAlso _accounts.Count > 0 Then
@@ -365,31 +366,11 @@ Public Class AccountManager
     End Sub
 
     ''' <summary>
-    ''' Elimina ricorsivamente una cartella di profilo eseguendo tentativi multipli con backoff progressivo 
-    ''' per attendere il rilascio di eventuali lock su file da parte del processo WebView2/Chromium o antivirus.
+    ''' Recursively deletes a profile directory strictly off the UI thread using progressive backoff retries
+    ''' to wait for WebView2/Chromium or antivirus file locks to be released.
     ''' </summary>
-    Public Shared Async Function DeleteDirectoryWithRetryAsync(dirPath As String, Optional maxAttempts As Integer = 5) As Task(Of Boolean)
-        If String.IsNullOrWhiteSpace(dirPath) OrElse Not Directory.Exists(dirPath) Then
-            Return True
-        End If
-
-        For attempt As Integer = 1 To maxAttempts
-            Try
-                If attempt > 1 Then
-                    Await Task.Delay(attempt * 200)
-                End If
-
-                If Directory.Exists(dirPath) Then
-                    Directory.Delete(dirPath, True)
-                End If
-                Debug.WriteLine($"DeleteDirectoryWithRetryAsync: eliminata con successo '{dirPath}' (tentativo {attempt}/{maxAttempts})")
-                Return True
-            Catch ex As Exception
-                Debug.WriteLine($"DeleteDirectoryWithRetryAsync: tentativo {attempt}/{maxAttempts} fallito per '{dirPath}': {ex.Message}")
-            End Try
-        Next
-
-        Return Not Directory.Exists(dirPath)
+    Public Shared Function DeleteDirectoryWithRetryAsync(dirPath As String, Optional maxAttempts As Integer = 5) As Task(Of Boolean)
+        Return ProfileCleanupPolicy.DeleteDirectoryWithRetryAsync(dirPath, maxAttempts:=maxAttempts)
     End Function
 
     ''' <summary>
@@ -503,14 +484,15 @@ Public Class AccountManager
                         AppLogger.LogApp($"[PROFILE_MIGRATED] Dati ripristinati con successo in '{targetProfileDir}' per account {acc.Id}")
                     End If
 
-                    ' Se la sorgente era la cartella errata EBWebView\Account_{id}, possiamo ripulirla
+                    ' Clean up obsolete beta directory EBWebView\Account_{id} off the UI thread.
                     If srcCandidate.StartsWith(ebWebViewDir, StringComparison.OrdinalIgnoreCase) AndAlso
                        Not String.Equals(srcCandidate, targetProfileDir, StringComparison.OrdinalIgnoreCase) Then
-                        Try
-                            Directory.Delete(srcCandidate, True)
-                            AppLogger.LogApp($"[CLEANUP_BETA_DIR] Rimossa directory obsoleta: {srcCandidate}")
-                        Catch
-                        End Try
+                        Dim obsoleteBetaDir = srcCandidate
+                        Dim ignoreBetaDirCleanup = Task.Run(Async Function()
+                            If Await DeleteDirectoryWithRetryAsync(obsoleteBetaDir, maxAttempts:=5).ConfigureAwait(False) Then
+                                AppLogger.LogApp($"[CLEANUP_BETA_DIR] Removed obsolete directory: {obsoleteBetaDir}")
+                            End If
+                        End Function)
                     End If
                 Next
 
@@ -535,30 +517,41 @@ Public Class AccountManager
     End Sub
 
     ''' <summary>
-    ''' Rimuove in sicurezza le copie di backup e migrazione legacy (.migrated, .previous, _Snapshot, .bak)
-    ''' dai profili storici in data/webview/ esclusivamente quando il profilo nativo in EBWebView/
-    ''' è verificato e contiene dati di sessione validi (TODO #103).
-    ''' Consente di recuperare centinaia di megabyte di spazio su disco duplicato.
+    ''' Safely removes legacy backup and migration copies (.migrated, .previous, _Snapshot, .bak)
+    ''' from historical profiles in data/webview/ strictly off the UI thread once the native profile
+    ''' in EBWebView/ is verified to contain valid session data.
     ''' </summary>
     Private Sub CleanupObsoleteMigrationBackups(sharedDir As String, ebWebViewDir As String)
         Try
             If Not Directory.Exists(sharedDir) OrElse Not Directory.Exists(ebWebViewDir) Then Return
 
+            Dim pathsToPurge As New List(Of String)()
             For Each acc In _accounts
                 If ProfileIsolationPolicy.CanSafelyPurgeMigrationBackups(sharedDir, acc.Id) Then
                     Dim obsoleteCandidates = ProfileIsolationPolicy.GetObsoleteMigrationBackupDirectories(sharedDir, acc.Id)
                     For Each obs In obsoleteCandidates
                         If Directory.Exists(obs) Then
-                            Try
-                                Directory.Delete(obs, recursive:=True)
-                                AppLogger.LogApp($"[CLEANUP_MIGRATION] Rimossa directory di backup/migrazione obsoleta: {obs}")
-                            Catch exObs As Exception
-                                AppLogger.LogApp($"[CLEANUP_MIGRATION_WARN] Impossibile rimuovere '{obs}': {exObs.Message}")
-                            End Try
+                            pathsToPurge.Add(obs)
                         End If
                     Next
                 End If
             Next
+
+            If pathsToPurge.Count > 0 Then
+                Dim ignoreMigrationCleanup = Task.Run(Async Function()
+                    For Each obs In pathsToPurge
+                        Try
+                            If Await DeleteDirectoryWithRetryAsync(obs, maxAttempts:=5).ConfigureAwait(False) Then
+                                AppLogger.LogApp($"[CLEANUP_MIGRATION] Removed obsolete backup/migration directory: {obs}")
+                            Else
+                                AppLogger.LogApp($"[CLEANUP_MIGRATION_WARN] Failed to remove '{obs}' after retries.")
+                            End If
+                        Catch exObs As Exception
+                            AppLogger.LogApp($"[CLEANUP_MIGRATION_WARN] Unable to remove '{obs}': {exObs.Message}")
+                        End Try
+                    Next
+                End Function)
+            End If
         Catch ex As Exception
             AppLogger.LogApp($"[CLEANUP_MIGRATION_ERROR] {ex.Message}")
         End Try
@@ -653,133 +646,49 @@ Public Class AccountManager
     End Sub
 
     ''' <summary>
-    ''' Rimuove in modo non distruttivo eventuali profili WebView2 non più associati ad alcun account attivo:
-    ''' sposta le cartelle non referenziate nel cestino (data/webview/_trash/) e procede all'eliminazione differita
-    ''' con tentativi di retry, eseguendo l'intera scansione in Task.Run fuori dal thread UI per non rallentare l'avvio.
+    ''' Non-destructively moves unreferenced WebView2 profile folders to data/webview/_trash/
+    ''' and performs deferred progressive-backoff deletion of expired trash entries and unreferenced
+    ''' local staging directories strictly inside Task.Run off the UI thread (TASK-0096).
     ''' </summary>
-    Private Function CleanupUnusedProfilesAsync(activeIds As List(Of String)) As Task
+    Public Function CleanupUnusedProfilesAsync(activeIds As List(Of String)) As Task
         If AccountLoadSafetyPolicy.ShouldInhibitCleanup(_loadFailed) Then
             AppLogger.LogApp("[CLEANUP_INHIBITED] Profile cleanup inhibited because load failed (_loadFailed=True).")
             Return Task.CompletedTask
         End If
 
-        Return Task.Run(Async Function()
-            Try
-                Dim sharedDir = AppAccounts.SharedDataDirectory
-                If Not Directory.Exists(sharedDir) Then Return
+        ' Snapshot _accounts on the caller thread before Task.Run so UI mutations cannot race background enumeration.
+        Dim accountSnapshot = If(_accounts IsNot Nothing, _accounts.ToList(), New List(Of AppAccounts)())
+        Dim idSnapshot As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+        If activeIds IsNot Nothing Then
+            For Each id In activeIds
+                If Not String.IsNullOrWhiteSpace(id) Then idSnapshot.Add(id)
+            Next
+        End If
+        Dim profileNamesSnapshot As New List(Of String)()
+        Dim nativeFoldersSnapshot As New List(Of String)()
+        For Each acc In accountSnapshot
+            If acc Is Nothing Then Continue For
+            If Not String.IsNullOrWhiteSpace(acc.Id) Then
+                idSnapshot.Add(acc.Id)
+                nativeFoldersSnapshot.Add(ProfileIsolationPolicy.GetNativeProfileFolderName(acc.Id))
+            End If
+            If Not String.IsNullOrWhiteSpace(acc.ProfileName) Then
+                profileNamesSnapshot.Add(acc.ProfileName)
+            End If
+        Next
 
-                Dim trashDir = Path.Combine(sharedDir, "_trash")
-                Dim activeSet As New HashSet(Of String)(If(activeIds, New List(Of String)()), StringComparer.OrdinalIgnoreCase)
+        Dim sharedDir = AppAccounts.SharedDataDirectory
+        Dim isNetwork = NetworkProfileSync.IsRunningOnNetwork
+        Dim stagingBase = If(isNetwork, NetworkProfileSync.LocalStagingBaseDirectory, Nothing)
 
-                ' 1. Identifica e sposta i profili non referenziati nel cestino (_trash/)
-                For Each profileDir In Directory.EnumerateDirectories(sharedDir, "WV2Profile_*")
-                    Dim dirName = Path.GetFileName(profileDir)
-                    ' Esclude il profilo orfano generico non tipizzato (gestito da MigrateOrphanProfileAsync) e i backup
-                    If dirName.Equals("WV2Profile_", StringComparison.OrdinalIgnoreCase) OrElse
-                       dirName.EndsWith(".bak", StringComparison.OrdinalIgnoreCase) OrElse
-                       dirName.Contains(".bak_") OrElse
-                       dirName.EndsWith("_Snapshot", StringComparison.OrdinalIgnoreCase) OrElse
-                       dirName.EndsWith(".previous", StringComparison.OrdinalIgnoreCase) OrElse
-                       dirName.Contains(".incoming-") Then
-                        Continue For
-                    End If
-
-                    If dirName.StartsWith("WV2Profile_") Then
-                        Dim profileId = dirName.Substring("WV2Profile_".Length)
-                        If Not String.IsNullOrEmpty(profileId) AndAlso Not activeSet.Contains(profileId) Then
-                            Try
-                                If Not Directory.Exists(trashDir) Then
-                                    Directory.CreateDirectory(trashDir)
-                                End If
-
-                                Dim timeStamp = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss")
-                                Dim trashDest = Path.Combine(trashDir, $"{dirName}_{timeStamp}")
-                                If Directory.Exists(trashDest) Then
-                                    trashDest = $"{trashDest}_{Guid.NewGuid().ToString("N").Substring(0, 4)}"
-                                End If
-
-                                Directory.Move(profileDir, trashDest)
-                                Debug.WriteLine($"CleanupUnusedProfiles: spostato profilo non referenziato in cestino: {profileDir} -> {trashDest}")
-                            Catch exMove As Exception
-                                Debug.WriteLine($"CleanupUnusedProfiles: errore spostamento in cestino di '{profileDir}': {exMove.Message}")
-                            End Try
-                        End If
-                    End If
-                Next
-
-                ' 1b. Identifica e sposta profili nativi non referenziati da EBWebView/ nel cestino (TODO #103)
-                Dim ebDir = Path.Combine(sharedDir, ProfileIsolationPolicy.SharedEbWebViewFolder)
-                If Directory.Exists(ebDir) Then
-                    Dim activeAccountIds As New HashSet(Of String)(_accounts.Select(Function(a) a.Id), StringComparer.OrdinalIgnoreCase)
-                    Dim activeProfileNames As New HashSet(Of String)(_accounts.Select(Function(a) a.ProfileName), StringComparer.OrdinalIgnoreCase)
-                    For Each pDir In Directory.EnumerateDirectories(ebDir)
-                        Dim dName = Path.GetFileName(pDir)
-                        If ProfileIsolationPolicy.IsNativeAccountProfileDirectory(dName) Then
-                            Dim extractedId = ProfileIsolationPolicy.ExtractAccountIdFromProfileDirectory(dName)
-                            Dim safeName = ProfileIsolationPolicy.GetSafeProfileName(extractedId)
-                            Dim isReferenced = activeAccountIds.Contains(extractedId) OrElse
-                                               activeProfileNames.Contains(safeName) OrElse
-                                               activeProfileNames.Contains(dName) OrElse
-                                               _accounts.Any(Function(a) String.Equals(ProfileIsolationPolicy.GetNativeProfileFolderName(a.Id), dName, StringComparison.OrdinalIgnoreCase))
-
-                            If Not isReferenced Then
-                                Try
-                                    If Not Directory.Exists(trashDir) Then Directory.CreateDirectory(trashDir)
-                                    Dim timeStamp = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss")
-                                    Dim trashDest = Path.Combine(trashDir, $"{dName}_{timeStamp}")
-                                    If Directory.Exists(trashDest) Then
-                                        trashDest = $"{trashDest}_{Guid.NewGuid().ToString("N").Substring(0, 4)}"
-                                    End If
-                                    Directory.Move(pDir, trashDest)
-                                    Debug.WriteLine($"CleanupUnusedProfiles: spostato profilo nativo non referenziato in cestino: {pDir} -> {trashDest}")
-                                Catch exMove As Exception
-                                    Debug.WriteLine($"CleanupUnusedProfiles: errore spostamento profilo nativo: {exMove.Message}")
-                                End Try
-                            End If
-                        End If
-                    Next
-                End If
-
-                ' 2. Eliminazione differita degli elementi scaduti nel cestino (_trash/)
-                If Directory.Exists(trashDir) Then
-                    Dim now = DateTime.UtcNow
-                    For Each trashItem In Directory.EnumerateDirectories(trashDir)
-                        Try
-                            Dim dirInfo As New DirectoryInfo(trashItem)
-                            ' Se l'elemento nel cestino ha più di 24 ore, procede all'eliminazione differita con retry
-                            If (now - dirInfo.LastWriteTimeUtc) > TimeSpan.FromHours(24) Then
-                                Debug.WriteLine($"CleanupUnusedProfiles: eliminazione differita elemento scaduto nel cestino '{trashItem}'")
-                                Await DeleteDirectoryWithRetryAsync(trashItem, maxAttempts:=5)
-                            End If
-                        Catch exTrash As Exception
-                            Debug.WriteLine($"CleanupUnusedProfiles: errore eliminazione differita per '{trashItem}': {exTrash.Message}")
-                        End Try
-                    Next
-                End If
-
-                ' 3. Pulizia staging locale non referenziato
-                If NetworkProfileSync.IsRunningOnNetwork Then
-                    Dim stagingBase = NetworkProfileSync.LocalStagingBaseDirectory
-                    If Directory.Exists(stagingBase) Then
-                        For Each localProfileDir In Directory.EnumerateDirectories(stagingBase, "WV2Profile_*")
-                            Dim dirName = Path.GetFileName(localProfileDir)
-                            If dirName.StartsWith("WV2Profile_") Then
-                                Dim profileId = dirName.Substring("WV2Profile_".Length)
-                                If Not String.IsNullOrEmpty(profileId) AndAlso Not activeSet.Contains(profileId) Then
-                                    Try
-                                        Directory.Delete(localProfileDir, recursive:=True)
-                                        Debug.WriteLine($"CleanupUnusedProfiles: eliminato staging locale orfano {localProfileDir}")
-                                    Catch
-                                    End Try
-                                End If
-                            End If
-                        Next
-                    End If
-                End If
-            Catch ex As Exception
-                Debug.WriteLine($"CleanupUnusedProfilesAsync error: {ex.Message}")
-            End Try
-        End Function)
+        Return ProfileCleanupPolicy.CleanupUnusedProfilesAsync(
+            sharedDir:=sharedDir,
+            activeIds:=idSnapshot.ToList(),
+            activeProfileNames:=profileNamesSnapshot,
+            activeNativeFolderNames:=nativeFoldersSnapshot,
+            loadFailed:=_loadFailed,
+            isRunningOnNetwork:=isNetwork,
+            localStagingBaseDir:=stagingBase)
     End Function
 
     ''' <summary>
@@ -1152,13 +1061,13 @@ Public Class AccountManager
                     Directory.Move(profileDir, trashDest)
                     Debug.WriteLine($"RemoveAccountAsync: profilo spostato in cestino: {profileDir} -> {trashDest}")
                     Dim deleteBgTask = Task.Run(Async Function()
-                        Await Task.Delay(2000)
-                        Await DeleteDirectoryWithRetryAsync(trashDest, maxAttempts:=10)
+                        Await Task.Delay(2000).ConfigureAwait(False)
+                        Await DeleteDirectoryWithRetryAsync(trashDest, maxAttempts:=10).ConfigureAwait(False)
                     End Function)
                 Catch ex As Exception
-                    Debug.WriteLine($"RemoveAccountAsync: fallback a cancellazione differita diretta: {ex.Message}")
+                    Debug.WriteLine($"RemoveAccountAsync: fallback to direct deferred deletion: {ex.Message}")
                     Dim fallbackDeleteTask = Task.Run(Async Function()
-                        Await DeleteDirectoryWithRetryAsync(profileDir, maxAttempts:=10)
+                        Await DeleteDirectoryWithRetryAsync(profileDir, maxAttempts:=10).ConfigureAwait(False)
                     End Function)
                 End Try
             Next

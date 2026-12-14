@@ -23,6 +23,7 @@
     <Compile Include="../CacheCompactionPolicy.vb" Link="CacheCompactionPolicy.vb" />
     <Compile Include="../StartupJunkCleanupPolicy.vb" Link="StartupJunkCleanupPolicy.vb" />
     <Compile Include="../AccountLoadSafetyPolicy.vb" Link="AccountLoadSafetyPolicy.vb" />
+    <Compile Include="../ProfileCleanupPolicy.vb" Link="ProfileCleanupPolicy.vb" />
     <Compile Include="../UpdateDownloadPolicy.vb" Link="UpdateDownloadPolicy.vb" />
     <Compile Include="../UpdateScriptPolicy.vb" Link="UpdateScriptPolicy.vb" />
     <Compile Include="../UpdateBackupPolicy.vb" Link="UpdateBackupPolicy.vb" />

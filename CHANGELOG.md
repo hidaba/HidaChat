@@ -5,6 +5,21 @@
 
 ---
 
+## [1.6.8-beta] - 2026-12-14
+
+### Pre-release / Beta — Structured Batch Translation Alignment & Off-UI-Thread Profile Cleanup
+- **Off-UI-Thread Profile Cleanup & Progressive Retry Deletion (`ProfileCleanupPolicy.vb`, `AccountManager.vb`, `Constants.vb`, `Tests/HidaChat.SessionTests.vbproj`, `Tests/SessionTests.vb` — TASK-0096)**:
+  - **Added** `ProfileCleanupPolicy.vb` (`ProfileCleanupResult`, `ComputeProgressiveBackoffDelayMs`, `DeleteDirectoryWithRetryAsync`, `IsProtectedRootProfileDirectoryName`, `CleanupExpiredTrashAsync`, and `CleanupUnusedProfilesAsync`) executing all profile enumeration, non-destructive `_trash/` moves, expired trash purging, and local staging deletions strictly inside `Task.Run` with `.ConfigureAwait(False)` off the UI thread.
+  - **Fixed** `DeleteDirectoryWithRetryAsync` and `AccountManager.CleanupUnusedProfilesAsync` performing synchronous filesystem deletion on caller/UI `SynchronizationContext` or directly calling synchronous `Directory.Delete(..., recursive:=True)` on local staging folders, adding exponential progressive backoff retries (`200 ms`–`3200 ms`) and pre-`Task.Run` snapshots of `_accounts` collections.
+  - **Improved** `AccountManager.LoadAccountsAsync`, `MigrateLegacyProfilesToNativeProfiles`, and `CleanupObsoleteMigrationBackups` to offload expired `_trash/` (>24h) and obsolete migration backup deletions to background `Task.Run` retries while keeping startup session preservation and `AccountLoadSafetyPolicy.ShouldInhibitCleanup` guards intact.
+  - **Added** unit and acceptance tests (`TestProfileCleanupAsync`) in `Tests/SessionTests.vb` verifying progressive backoff scaling, transient/permanent file lock handling, zero `SynchronizationContext` marshaling, `loadFailed = True` inhibition, and non-blocking cleanup across 4,500+ synthetic profile files (1753 passing assertions).
+- **Batch Translation Alignment, Structured Item IDs & Cache Safety (`TranslationProvider.vb`, `Localization.vb`, `Constants.vb`, `Tests/SessionTests.vb` — TASK-0085)**:
+  - **Added** `BatchTranslationPolicy` (`BuildStructuredBatchPayload`, `TryParseStructuredBatchResponse`, `HasSeparatorCollision`, `TrySplitBatchResponse`, `ExecuteSequentialFallbackAsync`, `FinalizeBatchResult`, and `ExecuteChunkedBatchAsync`) and extended `TranslationBatchResult` with per-item `ItemSucceeded` flags and `FallbackAttempted` tracking.
+  - **Added** structured JSON batching with explicit zero-based item identifiers (`{"id":..., "translation":...}`) in `OpenAiTranslationProvider` and `OllamaTranslationProvider`, rejecting malformed JSON, wrong counts, or missing/duplicate/out-of-range IDs and falling back to individual 1-by-1 calls.
+  - **Fixed** `GoogleTranslationProvider.TranslateBatchAsync` and `LibreTranslateProvider.TranslateBatchAsync` masking HTTP errors as `Succeeded` and risking misaligned splits: `GoogleTranslationProvider` now skips batch joining on `###` / `# # #` collisions, rejects altered separators (`# # #`, `##`, `####`), residual `###`, or empty parts for non-empty inputs, skips empty/whitespace items, and falls back to 1-by-1 translation without marking failed HTTP calls as cacheable.
+  - **Fixed** `TranslationCacheService.TranslateBatchDetailedAsync` in `Localization.vb` to skip empty/whitespace items, validate exact count and per-item `ItemSucceeded` flags before caching, avoid redundant double retries when `FallbackAttempted` is set, return `TranslationBatchResult.Failed` when all uncached items fail HTTP, and added `CreateForTesting` and `ClearMessageCache` helpers.
+  - **Added** unit and acceptance tests (`TestBatchTranslationIntegrityAsync`) in `Tests/SessionTests.vb` covering structured JSON ID alignment, `###` collision fallback, altered separators, full and partial HTTP `500`/`503` errors leaving cache uncorrupted, and mismatched batch counts (1724 passing assertions).
+
 ## [1.6.7-beta] - 2026-12-10
 
 ### Pre-release / Beta — SemVer 2.0 Pre-release Comparison & Beta Channel Release Selection
