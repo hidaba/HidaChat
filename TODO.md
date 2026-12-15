@@ -41,17 +41,6 @@
   - **Acceptance Test**: Verify `UpdateChecker.vb` has no unused directory enumeration variables and compiles cleanly.
   - **Priority**: P3 (Low severity) | **Impact**: Low | **Effort**: Low
 
-- [ ] **TASK-0121** [Low] Inaccurate permission error message suggesting protected system directory C:\Programmi\HidaChat
-  - **Files**: `UpdateChecker.vb`, `Localization.vb`
-  - **Problem / Need**:
-    - When write permission check in installation directory fails, the error dialog advises moving the application to `C:\Programmi\HidaChat`. In standard Windows setups, `C:\Program Files` (`C:\Programmi`) requires administrator privileges and triggers the exact same write permission error.
-    - Contradicts the 100% portable philosophy of HidaChat.
-  - **Fix to Implement**:
-    - Update localized strings across all 5 dictionaries in `Localization.vb` (`update_insufficient_permissions`) and fallback message in `UpdateChecker.vb`.
-    - Suggest writable user-owned portable locations (e.g. `Documents`, `Desktop`, or USB drive) and explicitly warn against system protected paths like `C:\Program Files` / `C:\Programmi`.
-  - **Acceptance Test**: Trigger permission warning (e.g. read-only folder): verify message suggests user directories and explicitly advises against `C:\Programmi`.
-  - **Priority**: P3 (Low severity) | **Impact**: Low | **Effort**: Low
-
 - [ ] **TASK-0122** [Low] Handle Process.Start failure of updater script/process after ForceExitForUpdate to prevent orphan zombie state
   - **File**: `UpdateChecker.vb`
   - **Problem / Need**:

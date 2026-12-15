@@ -486,6 +486,7 @@ Module SessionTests
             Await TestSemVerAndBetaSelectionAsync()
             Await TestBatchTranslationIntegrityAsync()
             Await TestProfileCleanupAsync()
+            TestInsufficientPermissionsMessage()
         Finally
             NetworkProfileSync.ReleaseSessionLock("unit")
             Directory.Delete(testRoot, recursive:=True)
@@ -3286,6 +3287,115 @@ Module SessionTests
                   $"update_check_http_error preserves placeholders in '{lang}'")
         Next
     End Function
+
+    Private Sub TestInsufficientPermissionsMessage()
+        ' TASK-0121: Verify write-permission pre-check and localized warning across all 5 languages + fallback
+        Check(Not UpdateCheckPolicy.HasInstallDirectoryWritePermission(Nothing),
+              "HasInstallDirectoryWritePermission returns False for null path")
+        Check(Not UpdateCheckPolicy.HasInstallDirectoryWritePermission("   "),
+              "HasInstallDirectoryWritePermission returns False for whitespace path")
+        Check(Not UpdateCheckPolicy.HasInstallDirectoryWritePermission(Path.Combine(Path.GetTempPath(), "NonExistent_Perm_" & Guid.NewGuid().ToString("N"))),
+              "HasInstallDirectoryWritePermission returns False for missing directory")
+
+        Dim testRoot = Path.Combine(Path.GetTempPath(), "HidaChat_Task121_Test_" & Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(testRoot)
+        Dim protectedDir = Path.Combine(testRoot, "ReadOnlyInstallDir")
+        Directory.CreateDirectory(protectedDir)
+        Dim aclDenied = False
+
+        Try
+            Check(UpdateCheckPolicy.HasInstallDirectoryWritePermission(testRoot),
+                  "HasInstallDirectoryWritePermission returns True for writable directory")
+            Check(Directory.GetFiles(testRoot, ".update_test*").Length = 0,
+                  "HasInstallDirectoryWritePermission cleans up its probe file")
+
+            If OperatingSystem.IsWindows() Then
+                Dim denyPsi As New System.Diagnostics.ProcessStartInfo("icacls", $"""{protectedDir}"" /deny *S-1-1-0:(WD,AD)") With {
+                    .UseShellExecute = False,
+                    .CreateNoWindow = True,
+                    .RedirectStandardOutput = True,
+                    .RedirectStandardError = True
+                }
+                Using p = System.Diagnostics.Process.Start(denyPsi)
+                    p.WaitForExit(5000)
+                    aclDenied = (p.ExitCode = 0)
+                End Using
+
+                If aclDenied Then
+                    Check(Not UpdateCheckPolicy.HasInstallDirectoryWritePermission(protectedDir),
+                          "HasInstallDirectoryWritePermission returns False for write-protected directory")
+                End If
+            End If
+
+            ' Verify fallback dialog (loc = Nothing) uses English, suggests user folders, and warns against C:\Programmi
+            Dim fallbackDialog = UpdateCheckPolicy.BuildInsufficientPermissionsDialog(Nothing, "1.6.9-beta")
+            Check(fallbackDialog.ShouldNotifyUser AndAlso fallbackDialog.DialogSeverity = UpdateDialogSeverity.Warning,
+                  "BuildInsufficientPermissionsDialog returns warning decision")
+            Check(fallbackDialog.DialogTitle = "Insufficient Permissions",
+                  "Fallback permission dialog title is English")
+            Check(fallbackDialog.DialogMessage.Contains("v1.6.9-beta"),
+                  "Fallback permission dialog includes available version")
+            Check(fallbackDialog.DialogMessage.Contains("Documents") AndAlso
+                  fallbackDialog.DialogMessage.Contains("Desktop") AndAlso
+                  fallbackDialog.DialogMessage.Contains("USB"),
+                  "Fallback permission dialog suggests writable user locations")
+            Check(fallbackDialog.DialogMessage.Contains("C:\Program Files") AndAlso
+                  fallbackDialog.DialogMessage.Contains("C:\Programmi"),
+                  "Fallback permission dialog explicitly warns against C:\Program Files and C:\Programmi")
+            Check(Not fallbackDialog.DialogMessage.Contains("C:\Programmi\HidaChat", StringComparison.OrdinalIgnoreCase),
+                  "Fallback permission dialog never advises moving into C:\Programmi\HidaChat")
+
+            ' Verify all 5 official dictionaries
+            Dim expectedUserFolderTokens As New Dictionary(Of String, String()) From {
+                {"en", {"Documents", "Desktop", "USB"}},
+                {"it", {"Documenti", "Desktop", "USB"}},
+                {"fr", {"Documents", "Bureau", "USB"}},
+                {"es", {"Documentos", "Escritorio", "USB"}},
+                {"de", {"Dokumente", "Desktop", "USB"}}
+            }
+
+            For Each kvp In expectedUserFolderTokens
+                Dim lang = kvp.Key
+                Dim locObj = AppLocalizations.CreateForLanguage(lang)
+                Dim dlg = UpdateCheckPolicy.BuildInsufficientPermissionsDialog(locObj, "1.6.9-beta")
+
+                Check(Not String.IsNullOrWhiteSpace(dlg.DialogTitle) AndAlso
+                      dlg.DialogTitle <> "update_insufficient_permissions_title",
+                      $"Permission dialog title localized in '{lang}'")
+                Check(dlg.DialogMessage.Contains("v1.6.9-beta") AndAlso
+                      Not dlg.DialogMessage.Contains("{version}"),
+                      $"Permission dialog message interpolates version in '{lang}'")
+                Check(dlg.DialogMessage.Contains("C:\Program Files") AndAlso
+                      dlg.DialogMessage.Contains("C:\Programmi"),
+                      $"Permission dialog warns against C:\Program Files and C:\Programmi in '{lang}'")
+                Check(Not dlg.DialogMessage.Contains("C:\Programmi\HidaChat", StringComparison.OrdinalIgnoreCase),
+                      $"Permission dialog never suggests C:\Programmi\HidaChat in '{lang}'")
+                For Each folderToken In kvp.Value
+                    Check(dlg.DialogMessage.Contains(folderToken),
+                          $"Permission dialog suggests '{folderToken}' in '{lang}'")
+                Next
+            Next
+        Finally
+            If aclDenied AndAlso OperatingSystem.IsWindows() Then
+                Try
+                    Dim restorePsi As New System.Diagnostics.ProcessStartInfo("icacls", $"""{protectedDir}"" /remove:d *S-1-1-0") With {
+                        .UseShellExecute = False,
+                        .CreateNoWindow = True,
+                        .RedirectStandardOutput = True,
+                        .RedirectStandardError = True
+                    }
+                    Using p = System.Diagnostics.Process.Start(restorePsi)
+                        p.WaitForExit(5000)
+                    End Using
+                Catch
+                End Try
+            End If
+            Try
+                If Directory.Exists(testRoot) Then Directory.Delete(testRoot, recursive:=True)
+            Catch
+            End Try
+        End Try
+    End Sub
 
     Private Async Function TestSemVerAndBetaSelectionAsync() As Task
         ' TASK-0095: SemVer 2.0 pre-release comparison and highest-version beta release selection

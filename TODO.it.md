@@ -41,16 +41,6 @@
   - **Test di accettazione**: Verificare che in `UpdateChecker.vb` non vi siano enumerazioni di directory inutilizzate e che il progetto compili senza avvisi.
   - **Priorità**: P3 (Gravità bassa) | **Impatto**: Basso | **Sforzo**: Basso
 
-- [ ] **TASK-0121** [Bassa] Messaggio di errore sui permessi errato che suggerisce la cartella di sistema protetta C:\Programmi\HidaChat
-  - **File**: `UpdateChecker.vb`, `Localization.vb`
-  - **Problema / Esigenza**:
-    - Quando il controllo rileva permessi di scrittura insufficienti nella cartella dell'applicazione, il messaggio di avviso suggerisce all'utente di spostare l'applicazione in `C:\Programmi\HidaChat`. In ambienti Windows standard, `C:\Programmi` (`C:\Program Files`) richiede privilegi di amministratore, riproducendo esattamente il medesimo errore di permessi e contraddicendo la natura 100% portabile di HidaChat.
-  - **Fix da implementare**:
-    - Aggiornare le stringhe di localizzazione in tutti i 5 dizionari di `Localization.vb` (`update_insufficient_permissions`) e il messaggio di fallback in `UpdateChecker.vb`.
-    - Suggerire percorsi utente con permessi di scrittura (es. `Documenti`, `Desktop` o unità USB) e sconsigliare esplicitamente percorsi di sistema protetti come `C:\Programmi`.
-  - **Test di accettazione**: Provocare l'avviso di permessi insufficienti (es. cartella di sola lettura): verificare che il messaggio raccomandi cartelle utente ed escluda `C:\Programmi`.
-  - **Priorità**: P3 (Gravità bassa) | **Impatto**: Basso | **Sforzo**: Basso
-
 - [ ] **TASK-0122** [Bassa] Gestione del fallimento di Process.Start dello script o updater dopo ForceExitForUpdate per evitare stato zombie orfano
   - **File**: `UpdateChecker.vb`
   - **Problema / Esigenza**:

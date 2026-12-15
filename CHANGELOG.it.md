@@ -5,6 +5,14 @@
 
 ---
 
+## [1.6.9-beta] - 2026-12-15
+
+### Pre-release / Beta — Messaggio Sui Permessi OTA Portabile e Allineamento Fallback Multilingua
+- **Messaggio Permessi Insufficienti OTA e Policy di Verifica Scrittura (`UpdateChecker.vb`, `UpdateCheckPolicy.vb`, `Localization.vb`, `Constants.vb`, `Tests/SessionTests.vb` — TASK-0121)**:
+  - **Corretto** `update_insufficient_permissions` in tutti e 5 i dizionari linguistici (`en`, `it`, `fr`, `es`, `de`) in `Localization.vb` e il messaggio di fallback in `UpdateChecker.vb` per sconsigliare esplicitamente le cartelle di sistema protette (`C:\Programmi` / `C:\Program Files`) e suggerire percorsi portabili scrivibili dall'utente (Documenti, Desktop o unità USB).
+  - **Aggiunto** `HasInstallDirectoryWritePermission` e `BuildInsufficientPermissionsDialog` in `UpdateCheckPolicy.vb`, uniformando il controllo dei permessi di scrittura nella cartella di installazione e allineando il fallback non localizzato alle stringhe inglesi `EnStrings`.
+  - **Aggiunto** test unitari e di accettazione (`TestInsufficientPermissionsMessage`) in `Tests/SessionTests.vb` per verificare il rilevamento di directory scrivibili rispetto a directory protette da ACL in sola scrittura e i messaggi in tutte e 5 le lingue più il fallback (1800 asserzioni di regressione superate).
+
 ## [1.6.8-beta] - 2026-12-14
 
 ### Pre-release / Beta — Allineamento Strutturato Traduzioni Batch e Pulizia Profili Fuori dal Thread UI

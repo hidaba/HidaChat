@@ -3,6 +3,16 @@
 [![English](https://img.shields.io/badge/Language-English-blue.svg)](DONE.md)
 [![Italiano](https://img.shields.io/badge/Lingua-Italiano-green.svg)](DONE.it.md)
 
+## 2026-12-15
+
+- [x] **TASK-0121** [Low] Inaccurate permission error message suggesting protected system directory C:\Programmi\HidaChat
+  - Result:
+    - Updated `update_insufficient_permissions` across all 5 language dictionaries (`EnStrings`, `ItStrings`, `FrStrings`, `EsStrings`, `DeStrings`) in `Localization.vb` to recommend writable user-owned portable locations (Documents, Desktop, or USB drive) and explicitly advise against protected system paths (`C:\Program Files` / `C:\Programmi`).
+    - Added `HasInstallDirectoryWritePermission` and `BuildInsufficientPermissionsDialog` in `UpdateCheckPolicy.vb` to test installation directory writability safely with unique probe files and provide an English fallback dialog matching `EnStrings` whenever `Localization` is unavailable.
+    - Updated `UpdateChecker.vb` (`PerformUpdateFromGitHubAsync`) to delegate the installation folder write-permission check and localized warning dialog to `UpdateCheckPolicy`, eliminating the legacy Italian hardcoded fallback.
+    - Added `TestInsufficientPermissionsMessage` in `Tests/SessionTests.vb` validating write-permission checks against writable and ACL write-protected directories plus full 5-language and fallback message assertions.
+  - Verification: Passed `dotnet build WhatsAppVB\HidaChat.vbproj --nologo` (0 warnings, 0 errors) and `Tests/HidaChat.SessionTests.vbproj` (1800 passing regression assertions).
+
 ## 2026-12-14
 
 - [x] **TASK-0096** [Low] CleanupUnusedProfilesAsync performs synchronous recursive deletion on UI thread with potential startup freeze

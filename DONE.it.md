@@ -3,6 +3,16 @@
 [![Italiano](https://img.shields.io/badge/Lingua-Italiano-green.svg)](DONE.it.md)
 [![English](https://img.shields.io/badge/Language-English-blue.svg)](DONE.md)
 
+## 2026-12-15
+
+- [x] **TASK-0121** [Bassa] Messaggio di errore sui permessi errato che suggerisce la cartella di sistema protetta C:\Programmi\HidaChat
+  - Risultato:
+    - Aggiornata la chiave `update_insufficient_permissions` in tutti e 5 i dizionari linguistici (`EnStrings`, `ItStrings`, `FrStrings`, `EsStrings`, `DeStrings`) in `Localization.vb` per raccomandare percorsi portabili scrivibili dall'utente (Documenti, Desktop o unità USB) e sconsigliare esplicitamente percorsi di sistema protetti (`C:\Programmi` / `C:\Program Files`).
+    - Aggiunti `HasInstallDirectoryWritePermission` e `BuildInsufficientPermissionsDialog` in `UpdateCheckPolicy.vb` per verificare in sicurezza i permessi di scrittura nella cartella di installazione tramite file di test univoco e fornire un messaggio di fallback in inglese allineato a `EnStrings` quando `Localization` non è disponibile.
+    - Aggiornato `UpdateChecker.vb` (`PerformUpdateFromGitHubAsync`) per delegare a `UpdateCheckPolicy` la verifica dei permessi di scrittura nella cartella di installazione e la costruzione della finestra di avviso localizzata, eliminando il precedente testo di fallback hardcoded in italiano.
+    - Aggiunto `TestInsufficientPermissionsMessage` in `Tests/SessionTests.vb` per verificare il controllo dei permessi su directory scrivibili e directory protette da ACL in sola scrittura, insieme alle asserzioni su tutte e 5 le lingue e sul fallback.
+  - Verifica: Superati `dotnet build WhatsAppVB\HidaChat.vbproj --nologo` (0 avvisi, 0 errori) e `Tests/HidaChat.SessionTests.vbproj` (1800 asserzioni di regressione superate).
+
 ## 2026-12-14
 
 - [x] **TASK-0096** [Bassa] CleanupUnusedProfilesAsync esegue cancellazione ricorsiva sincrona nel thread UI con possibile freeze all'avvio

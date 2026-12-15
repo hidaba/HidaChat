@@ -4,6 +4,7 @@ Option Strict On
 Imports System
 Imports System.Collections.Generic
 Imports System.Globalization
+Imports System.IO
 Imports System.Net
 Imports System.Net.Http
 Imports System.Text.Json
@@ -627,6 +628,57 @@ Public Module UpdateCheckPolicy
             Next
         End If
         Return result
+    End Function
+
+    ''' <summary>
+    ''' Verifies whether the current process has write permissions in the specified installation directory.
+    ''' </summary>
+    Public Function HasInstallDirectoryWritePermission(installDir As String) As Boolean
+        If String.IsNullOrWhiteSpace(installDir) OrElse Not Directory.Exists(installDir) Then
+            Return False
+        End If
+
+        Dim testFile = Path.Combine(installDir, $".update_test_{Guid.NewGuid():N}")
+        Try
+            File.WriteAllText(testFile, "test")
+            Return True
+        Catch
+            Return False
+        Finally
+            Try
+                If File.Exists(testFile) Then File.Delete(testFile)
+            Catch
+            End Try
+        End Try
+    End Function
+
+    ''' <summary>
+    ''' Builds the localized warning dialog payload shown when the application lacks write permissions
+    ''' in its portable installation directory (TASK-0121).
+    ''' </summary>
+    Public Function BuildInsufficientPermissionsDialog(loc As AppLocalizations, availableVersion As String) As UpdateCheckDecision
+        Dim cleanVer = If(availableVersion, String.Empty)
+        Dim fallbackMessage =
+            "Cannot update automatically." & vbCrLf &
+            "The application lacks write permissions in the installation directory." & vbCrLf & vbCrLf &
+            "Please move the application to a writable user-owned folder (e.g. Documents, Desktop, or a USB drive)." & vbCrLf &
+            "Avoid protected system paths such as C:\Program Files / C:\Programmi." & vbCrLf & vbCrLf &
+            "Available version: v{version}"
+
+        Dim title = GetLocText(loc, "update_insufficient_permissions_title", "Insufficient Permissions")
+        Dim message = GetLocText(
+            loc,
+            "update_insufficient_permissions",
+            fallbackMessage,
+            New Dictionary(Of String, String) From {{"version", cleanVer}}
+        )
+
+        Return New UpdateCheckDecision With {
+            .ShouldNotifyUser = True,
+            .DialogTitle = title,
+            .DialogMessage = message,
+            .DialogSeverity = UpdateDialogSeverity.Warning
+        }
     End Function
 
     ''' <summary>

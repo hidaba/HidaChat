@@ -331,23 +331,16 @@ Public Class UpdateChecker
         Dim loc = settings?.Localizations
 
         ' Pre-check write permissions in the current installation directory
-        Dim testFile = Path.Combine(installDir, ".update_test")
-        Try
-            File.WriteAllText(testFile, "test")
-            File.Delete(testFile)
-        Catch
-            Dim permMsg = If(loc IsNot Nothing,
-                loc.Get("update_insufficient_permissions", New Dictionary(Of String, String) From {{"version", latestVersion}}),
-                "Impossibile aggiornare automaticamente." & vbCrLf &
-                "L'applicazione non ha i permessi di scrittura nella cartella di installazione." & vbCrLf & vbCrLf &
-                "Sposta l'applicazione in una cartella locale con permessi di scrittura (es. Documenti, Desktop o unità USB)." & vbCrLf &
-                "Evita percorsi di sistema protetti come C:\Programmi." & vbCrLf & vbCrLf &
-                "Versione disponibile: v" & latestVersion)
-            Dim permTitle = If(loc IsNot Nothing, loc.Get("update_insufficient_permissions_title"), "Permessi insufficienti")
-
-            ShowMessageBox(permMsg, permTitle, MessageBoxButton.OK, MessageBoxImage.Warning)
+        If Not UpdateCheckPolicy.HasInstallDirectoryWritePermission(installDir) Then
+            Dim permDialog = UpdateCheckPolicy.BuildInsufficientPermissionsDialog(loc, latestVersion)
+            ShowMessageBox(
+                permDialog.DialogMessage,
+                permDialog.DialogTitle,
+                MessageBoxButton.OK,
+                MapDialogImage(permDialog.DialogSeverity)
+            )
             Return
-        End Try
+        End If
 
         ' Acquire per-installation lock to prevent concurrent updates of the same installation (TASK-0086)
         Dim installLock As InstallationUpdateLock = Nothing

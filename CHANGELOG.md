@@ -5,6 +5,14 @@
 
 ---
 
+## [1.6.9-beta] - 2026-12-15
+
+### Pre-release / Beta — Portable OTA Permission Guidance & Multilingual Fallback Alignment
+- **OTA Insufficient-Permissions Guidance & Write-Check Policy (`UpdateChecker.vb`, `UpdateCheckPolicy.vb`, `Localization.vb`, `Constants.vb`, `Tests/SessionTests.vb` — TASK-0121)**:
+  - **Fixed** `update_insufficient_permissions` across all 5 language dictionaries (`en`, `it`, `fr`, `es`, `de`) in `Localization.vb` and the fallback message in `UpdateChecker.vb` to explicitly advise against protected system directories (`C:\Program Files` / `C:\Programmi`) and recommend writable user-owned portable folders (Documents, Desktop, or USB drive).
+  - **Added** `HasInstallDirectoryWritePermission` and `BuildInsufficientPermissionsDialog` in `UpdateCheckPolicy.vb`, unifying directory write-permission probing and aligning the non-localized fallback dialog with English `EnStrings`.
+  - **Added** unit and acceptance tests (`TestInsufficientPermissionsMessage`) in `Tests/SessionTests.vb` verifying writable vs. ACL write-protected directory detection and 5-language + fallback dialog messaging (1800 passing regression assertions).
+
 ## [1.6.8-beta] - 2026-12-14
 
 ### Pre-release / Beta — Structured Batch Translation Alignment & Off-UI-Thread Profile Cleanup
