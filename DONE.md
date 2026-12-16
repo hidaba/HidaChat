@@ -3,6 +3,16 @@
 [![English](https://img.shields.io/badge/Language-English-blue.svg)](DONE.md)
 [![Italiano](https://img.shields.io/badge/Lingua-Italiano-green.svg)](DONE.it.md)
 
+## 2026-12-16
+
+- [x] **TASK-0122** [Low] Handle Process.Start failure of updater script/process after ForceExitForUpdate to prevent orphan zombie state
+  - Result:
+    - Added `UpdaterLaunchOutcome`, `UpdaterLaunchResult`, `BuildUpdaterLaunchFailedDialog`, `BuildUpdaterRestartFailedDialog`, `LaunchUpdaterWithFallback`, and `ExecuteUpdaterHandoff` in `UpdateCheckPolicy.vb` to wrap both the compiled updater `Process.Start` and the `.bat` fallback `Process.Start` (plus null process handle detection) inside a protected try/catch handoff flow.
+    - Updated `UpdateChecker.vb` (`PerformUpdateFromGitHubAsync`) to invoke `UpdateCheckPolicy.ExecuteUpdaterHandoff` after `ForceExitForUpdateAsync`, ensuring that total launch failure logs `CRITICAL:` details to `data/updates.log`, releases `sessionLock` and `installLock`, deletes temporary update artifacts (`tempZipPath`, `tempDir`, and any created `.bat` fallback), resets `Mouse.OverrideCursor`, shows a localized modal error dialog offering application restart, and cleanly exits (`Environment.Exit(1)`) instead of leaving an orphan zombie window.
+    - Added localized strings `update_launcher_failed_title`, `update_launcher_failed_prompt`, and `update_restart_failed` across all 5 language dictionaries (`EnStrings`, `ItStrings`, `FrStrings`, `EsStrings`, `DeStrings`) in `Localization.vb`.
+    - Added `TestUpdaterLaunchFailureHandling` in `Tests/SessionTests.vb` covering primary launch, fallback batch launch, total launch failure (including real `Process.Start` failure against an invalid executable path), cleanup-before-dialog ordering, optional application restart (success and failure), and 5-language + fallback dialog verification.
+  - Verification: Passed `dotnet build WhatsAppVB\HidaChat.vbproj --nologo` (0 warnings, 0 errors) and `Tests/HidaChat.SessionTests.vbproj` (1839 passing regression assertions).
+
 ## 2026-12-15
 
 - [x] **TASK-0121** [Low] Inaccurate permission error message suggesting protected system directory C:\Programmi\HidaChat

@@ -41,16 +41,6 @@
   - **Test di accettazione**: Verificare che in `UpdateChecker.vb` non vi siano enumerazioni di directory inutilizzate e che il progetto compili senza avvisi.
   - **Priorità**: P3 (Gravità bassa) | **Impatto**: Basso | **Sforzo**: Basso
 
-- [ ] **TASK-0122** [Bassa] Gestione del fallimento di Process.Start dello script o updater dopo ForceExitForUpdate per evitare stato zombie orfano
-  - **File**: `UpdateChecker.vb`
-  - **Problema / Esigenza**:
-    - Se l'esecuzione di `Process.Start` del processo di aggiornamento o dello script batch fallisce (es. bloccato da antivirus, policy di sicurezza che vietano l'avvio da `%TEMP%` o file mancante) dopo che `ForceExitForUpdateAsync` ha già rilasciato le WebView e chiuso l'interfaccia, l'applicazione rimane attiva in uno stato zombie inutilizzabile senza aggiornarsi né riavviarsi.
-  - **Fix da implementare**:
-    - Proteggere la chiamata a `Process.Start` dell'updater all'interno di un blocco try/catch prima di invocare `Environment.Exit(0)`.
-    - In caso di fallimento dell'avvio, mostrare una MessageBox esplicita all'utente con l'errore riscontrato, registrare l'errore nel file di log e consentire il rilancio dell'interfaccia o la chiusura controllata.
-  - **Test di accettazione**: Simulare il fallimento di `Process.Start` (es. percorso updater non valido): verificare che venga mostrata una finestra modale di errore all'utente anziché lasciare l'applicazione bloccata silenziosamente in background.
-  - **Priorità**: P3 (Gravità bassa) | **Impatto**: Basso | **Sforzo**: Basso
-
 ## UI, UX e Rifiniture Visive
 
 - [ ] **TASK-0046** [Alta] Modalità Privacy / Anti-Sbircio (Blur Mode / Screen Share Shield)

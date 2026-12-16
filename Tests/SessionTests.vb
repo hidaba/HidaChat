@@ -487,6 +487,7 @@ Module SessionTests
             Await TestBatchTranslationIntegrityAsync()
             Await TestProfileCleanupAsync()
             TestInsufficientPermissionsMessage()
+            TestUpdaterLaunchFailureHandling()
         Finally
             NetworkProfileSync.ReleaseSessionLock("unit")
             Directory.Delete(testRoot, recursive:=True)
@@ -4009,4 +4010,313 @@ Module SessionTests
             End Try
         End Try
     End Function
+
+    Private Sub TestUpdaterLaunchFailureHandling()
+        ' TASK-0122: Verify protected Process.Start handoff, fallback batch handling,
+        ' error logging, modal error/restart prompt, and clean exit preventing zombie state.
+        Dim enLoc = AppLocalizations.CreateForLanguage("en")
+        Dim testRoot = Path.Combine(Path.GetTempPath(), "HidaChat_Task122_Test_" & Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(testRoot)
+
+        Try
+            Dim sourceDir = Path.Combine(testRoot, "extracted")
+            Dim installDir = Path.Combine(testRoot, "install")
+            Dim tempDir = Path.Combine(testRoot, "HidaChat_Update_sess1")
+            Dim tempZipPath = Path.Combine(testRoot, "HidaChat_Update_sess1.zip")
+            Directory.CreateDirectory(sourceDir)
+            Directory.CreateDirectory(installDir)
+            Directory.CreateDirectory(tempDir)
+            File.WriteAllText(tempZipPath, "zip-bytes")
+            Dim updaterExe = Path.Combine(sourceDir, "HidaChat.exe")
+            Dim logFilePath = Path.Combine(installDir, "data", "updates.log")
+
+            ' 1. Primary Process.Start succeeds -> exits 0 with no fallback or error dialog
+            Dim launchedPsiList As New List(Of System.Diagnostics.ProcessStartInfo)()
+            Dim logs1 As New List(Of String)()
+            Dim launchSucceeded1 = False
+            Dim cleanupCalled1 = False
+            Dim dialogShown1 = False
+            Dim exitCode1 As Integer = -1
+
+            Dim res1 = UpdateCheckPolicy.ExecuteUpdaterHandoff(
+                updaterExe:=updaterExe,
+                updaterArgs:="--apply-update 123",
+                sourceDir:=sourceDir,
+                installDir:=installDir,
+                latestVersion:="1.6.10-beta",
+                callerPid:=123,
+                tempRoot:=testRoot,
+                tempDir:=tempDir,
+                tempZipPath:=tempZipPath,
+                updateSessionId:="sess1",
+                logFilePath:=logFilePath,
+                loc:=enLoc,
+                onLaunchSucceeded:=Sub() launchSucceeded1 = True,
+                cleanupBeforeDialogAction:=Sub() cleanupCalled1 = True,
+                confirmRestartFunc:=Function(msg, title)
+                                        dialogShown1 = True
+                                        Return False
+                                    End Function,
+                exitProcessAction:=Sub(code) exitCode1 = code,
+                startProcessFunc:=Function(psi)
+                                      launchedPsiList.Add(psi)
+                                      Return True
+                                  End Function,
+                logAction:=Sub(msg) logs1.Add(msg)
+            )
+
+            Check(res1.Outcome = UpdaterLaunchOutcome.PrimaryLaunched AndAlso res1.Succeeded,
+                  "Primary updater launch returns PrimaryLaunched and Succeeded=True")
+            Check(launchSucceeded1 AndAlso exitCode1 = 0,
+                  "Primary launch invokes onLaunchSucceeded and exits with code 0")
+            Check(Not cleanupCalled1 AndAlso Not dialogShown1,
+                  "Primary launch does not trigger failure cleanup or error dialog")
+            Check(launchedPsiList.Count = 1 AndAlso launchedPsiList(0).FileName = updaterExe,
+                  "Primary launch invokes updaterExe once")
+
+            ' 2. Primary Process.Start fails, fallback batch script Process.Start succeeds -> exits 0
+            Dim launchedPsi2 As New List(Of System.Diagnostics.ProcessStartInfo)()
+            Dim logs2 As New List(Of String)()
+            Dim launchSucceeded2 = False
+            Dim dialogShown2 = False
+            Dim exitCode2 As Integer = -1
+
+            Dim res2 = UpdateCheckPolicy.ExecuteUpdaterHandoff(
+                updaterExe:=updaterExe,
+                updaterArgs:="--apply-update 123",
+                sourceDir:=sourceDir,
+                installDir:=installDir,
+                latestVersion:="1.6.10-beta",
+                callerPid:=123,
+                tempRoot:=testRoot,
+                tempDir:=tempDir,
+                tempZipPath:=tempZipPath,
+                updateSessionId:="sess2",
+                logFilePath:=logFilePath,
+                loc:=enLoc,
+                onLaunchSucceeded:=Sub() launchSucceeded2 = True,
+                confirmRestartFunc:=Function(msg, title)
+                                        dialogShown2 = True
+                                        Return False
+                                    End Function,
+                exitProcessAction:=Sub(code) exitCode2 = code,
+                startProcessFunc:=Function(psi)
+                                      launchedPsi2.Add(psi)
+                                      If launchedPsi2.Count = 1 Then
+                                          Throw New System.ComponentModel.Win32Exception("Blocked by antivirus")
+                                      End If
+                                      Return True
+                                  End Function,
+                logAction:=Sub(msg) logs2.Add(msg)
+            )
+
+            Check(res2.Outcome = UpdaterLaunchOutcome.FallbackBatchLaunched AndAlso res2.Succeeded,
+                  "Fallback batch launch returns FallbackBatchLaunched and Succeeded=True")
+            Check(launchSucceeded2 AndAlso exitCode2 = 0 AndAlso Not dialogShown2,
+                  "Fallback launch invokes onLaunchSucceeded, exits with code 0, and shows no error dialog")
+            Check(launchedPsi2.Count = 2 AndAlso launchedPsi2(1).FileName = "cmd.exe" AndAlso
+                  File.Exists(res2.FallbackBatchPath),
+                  "Fallback launch writes batch script and invokes cmd.exe")
+            If File.Exists(res2.FallbackBatchPath) Then File.Delete(res2.FallbackBatchPath)
+
+            ' 3. Both primary and fallback Process.Start fail, user declines restart -> cleanup before modal dialog, logs error, clean exit(1)
+            Dim events3 As New List(Of String)()
+            Dim logs3 As New List(Of String)()
+            Dim launchSucceeded3 = False
+            Dim capturedMsg3 As String = ""
+            Dim capturedTitle3 As String = ""
+            Dim exitCode3 As Integer = -1
+
+            Dim res3 = UpdateCheckPolicy.ExecuteUpdaterHandoff(
+                updaterExe:=updaterExe,
+                updaterArgs:="--apply-update 123",
+                sourceDir:=sourceDir,
+                installDir:=installDir,
+                latestVersion:="1.6.10-beta",
+                callerPid:=123,
+                tempRoot:=testRoot,
+                tempDir:=tempDir,
+                tempZipPath:=tempZipPath,
+                updateSessionId:="sess3",
+                logFilePath:=logFilePath,
+                loc:=enLoc,
+                onLaunchSucceeded:=Sub() launchSucceeded3 = True,
+                cleanupBeforeDialogAction:=Sub() events3.Add("cleanup"),
+                confirmRestartFunc:=Function(msg, title)
+                                        events3.Add("dialog")
+                                        capturedMsg3 = msg
+                                        capturedTitle3 = title
+                                        Return False
+                                    End Function,
+                exitProcessAction:=Sub(code)
+                                       events3.Add("exit")
+                                       exitCode3 = code
+                                   End Sub,
+                startProcessFunc:=Function(psi)
+                                      If psi.FileName.EndsWith("HidaChat.exe", StringComparison.OrdinalIgnoreCase) Then
+                                          Throw New FileNotFoundException("Missing updater binary", psi.FileName)
+                                      End If
+                                      Throw New UnauthorizedAccessException("Execution from %TEMP% blocked by security policy")
+                                  End Function,
+                logAction:=Sub(msg) logs3.Add(msg)
+            )
+
+            Check(res3.Outcome = UpdaterLaunchOutcome.Failed AndAlso Not res3.Succeeded,
+                  "Total launch failure returns Outcome=Failed and Succeeded=False")
+            Check(Not launchSucceeded3, "onLaunchSucceeded is not called when launch fails")
+            Check(Not File.Exists(res3.FallbackBatchPath),
+                  "Failed fallback batch script is cleaned up from temp directory")
+            Check(events3.Count = 3 AndAlso events3(0) = "cleanup" AndAlso events3(1) = "dialog" AndAlso events3(2) = "exit",
+                  "Failure flow runs cleanup before showing modal dialog and exits cleanly afterwards")
+            Check(exitCode3 = 1, "Failure flow cleanly terminates with exit code 1 (no orphan zombie state)")
+            Check(capturedTitle3 = "Updater Launch Failed" AndAlso
+                  capturedMsg3.Contains("Missing updater binary") AndAlso
+                  capturedMsg3.Contains("blocked by security policy"),
+                  "Modal error dialog shows localized title and both primary + fallback error details")
+            Check(logs3.Any(Function(l) l.Contains("CRITICAL:") AndAlso l.Contains("Missing updater binary") AndAlso l.Contains("blocked by security policy")),
+                  "Failure details are logged to updates.log")
+
+            ' 4. Total failure with user accepting restart -> relaunches installDir\HidaChat.exe and exits cleanly
+            Dim restartPsi4 As System.Diagnostics.ProcessStartInfo = Nothing
+            Dim logs4 As New List(Of String)()
+            Dim errorShown4 = False
+            Dim exitCode4 As Integer = -1
+
+            Dim res4 = UpdateCheckPolicy.ExecuteUpdaterHandoff(
+                updaterExe:=updaterExe,
+                updaterArgs:="--apply-update 123",
+                sourceDir:=sourceDir,
+                installDir:=installDir,
+                latestVersion:="1.6.10-beta",
+                callerPid:=123,
+                tempRoot:=testRoot,
+                tempDir:=tempDir,
+                tempZipPath:=tempZipPath,
+                updateSessionId:="sess4",
+                logFilePath:=logFilePath,
+                loc:=enLoc,
+                confirmRestartFunc:=Function(msg, title) True,
+                showErrorAction:=Sub(msg, title) errorShown4 = True,
+                exitProcessAction:=Sub(code) exitCode4 = code,
+                startProcessFunc:=Function(psi)
+                                      If psi.FileName.Equals(Path.Combine(installDir, "HidaChat.exe"), StringComparison.OrdinalIgnoreCase) Then
+                                          restartPsi4 = psi
+                                          Return True
+                                      End If
+                                      ' Simulate Process.Start returning Nothing/False
+                                      Return False
+                                  End Function,
+                logAction:=Sub(msg) logs4.Add(msg)
+            )
+
+            Check(res4.Outcome = UpdaterLaunchOutcome.Failed AndAlso res4.RestartAttempted AndAlso res4.RestartSucceeded,
+                  "Accepting restart after null Process.Start launches installDir HidaChat.exe")
+            Check(restartPsi4 IsNot Nothing AndAlso restartPsi4.WorkingDirectory = installDir,
+                  "Restart ProcessStartInfo uses installDir as WorkingDirectory")
+            Check(Not errorShown4 AndAlso exitCode4 = 1,
+                  "Successful restart shows no extra error dialog and exits with code 1")
+
+            ' 5. Total failure + user accepts restart + restart also fails -> shows restart-failed dialog and exits(1)
+            Dim restartErrMsg5 As String = ""
+            Dim restartErrTitle5 As String = ""
+            Dim logs5 As New List(Of String)()
+            Dim exitCode5 As Integer = -1
+
+            Dim res5 = UpdateCheckPolicy.ExecuteUpdaterHandoff(
+                updaterExe:=updaterExe,
+                updaterArgs:="--apply-update 123",
+                sourceDir:=sourceDir,
+                installDir:=installDir,
+                latestVersion:="1.6.10-beta",
+                callerPid:=123,
+                tempRoot:=testRoot,
+                tempDir:=tempDir,
+                tempZipPath:=tempZipPath,
+                updateSessionId:="sess5",
+                logFilePath:=logFilePath,
+                loc:=enLoc,
+                confirmRestartFunc:=Function(msg, title) True,
+                showErrorAction:=Sub(msg, title)
+                                     restartErrMsg5 = msg
+                                     restartErrTitle5 = title
+                                 End Sub,
+                exitProcessAction:=Sub(code) exitCode5 = code,
+                startProcessFunc:=Function(psi)
+                                      Throw New InvalidOperationException("Simulated restart failure")
+                                  End Function,
+                logAction:=Sub(msg) logs5.Add(msg)
+            )
+
+            Check(res5.RestartAttempted AndAlso Not res5.RestartSucceeded AndAlso exitCode5 = 1,
+                  "Failed restart still terminates cleanly with exit code 1")
+            Check(restartErrTitle5 = "Updater Launch Failed" AndAlso restartErrMsg5.Contains("Simulated restart failure"),
+                  "Failed restart displays localized error dialog with restart exception detail")
+            Check(logs5.Any(Function(l) l.Contains("Failed to restart HidaChat")),
+                  "Failed restart is recorded in updates.log")
+
+            ' 6. Real Process.Start failure against invalid executable path & blocked tempRoot file
+            Dim blockedTempRootFile = Path.Combine(testRoot, "blocked_temp_root")
+            File.WriteAllText(blockedTempRootFile, "file-not-directory")
+            Dim invalidUpdaterPath = Path.Combine(testRoot, "MissingFolder", "NonExistent_HidaChat_Updater.exe")
+            Dim realDialogShown = False
+            Dim realDialogMsg As String = ""
+            Dim realExitCode As Integer = -1
+            Dim realLogs As New List(Of String)()
+
+            Dim resReal = UpdateCheckPolicy.ExecuteUpdaterHandoff(
+                updaterExe:=invalidUpdaterPath,
+                updaterArgs:="--apply-update 123",
+                sourceDir:=sourceDir,
+                installDir:=installDir,
+                latestVersion:="1.6.10-beta",
+                callerPid:=123,
+                tempRoot:=blockedTempRootFile,
+                tempDir:=tempDir,
+                tempZipPath:=tempZipPath,
+                updateSessionId:="sessReal",
+                logFilePath:=logFilePath,
+                loc:=enLoc,
+                confirmRestartFunc:=Function(msg, title)
+                                        realDialogShown = True
+                                        realDialogMsg = msg
+                                        Return False
+                                    End Function,
+                exitProcessAction:=Sub(code) realExitCode = code,
+                startProcessFunc:=Nothing,
+                logAction:=Sub(msg) realLogs.Add(msg)
+            )
+
+            Check(resReal.Outcome = UpdaterLaunchOutcome.Failed AndAlso realDialogShown AndAlso realExitCode = 1,
+                  "Real Process.Start failure on invalid executable path triggers modal error dialog and clean exit")
+            Check(Not String.IsNullOrWhiteSpace(realDialogMsg) AndAlso realLogs.Count >= 2,
+                  "Real Process.Start failure populates error dialog message and logs failure")
+
+            ' 7. Verify all 5 official dictionaries + fallback for new TASK-0122 keys
+            Dim fallbackDlg = UpdateCheckPolicy.BuildUpdaterLaunchFailedDialog(Nothing, "ERR_42")
+            Check(fallbackDlg.DialogTitle = "Updater Launch Failed" AndAlso fallbackDlg.DialogMessage.Contains("ERR_42") AndAlso
+                  Not fallbackDlg.DialogMessage.Contains("{error}"),
+                  "Fallback updater launch failed dialog uses English and interpolates error")
+            Dim fallbackRestartDlg = UpdateCheckPolicy.BuildUpdaterRestartFailedDialog(Nothing, "RESTART_42")
+            Check(fallbackRestartDlg.DialogTitle = "Updater Launch Failed" AndAlso fallbackRestartDlg.DialogMessage.Contains("RESTART_42") AndAlso
+                  Not fallbackRestartDlg.DialogMessage.Contains("{error}"),
+                  "Fallback restart failed dialog uses English and interpolates error")
+
+            For Each lang In {"en", "it", "fr", "es", "de"}
+                Dim locObj = AppLocalizations.CreateForLanguage(lang)
+                Dim d1 = UpdateCheckPolicy.BuildUpdaterLaunchFailedDialog(locObj, "TEST_ERR")
+                Dim d2 = UpdateCheckPolicy.BuildUpdaterRestartFailedDialog(locObj, "RESTART_ERR")
+                Check(Not String.IsNullOrWhiteSpace(d1.DialogTitle) AndAlso d1.DialogTitle <> "update_launcher_failed_title",
+                      $"update_launcher_failed_title localized in '{lang}'")
+                Check(d1.DialogMessage.Contains("TEST_ERR") AndAlso Not d1.DialogMessage.Contains("{error}"),
+                      $"update_launcher_failed_prompt interpolates error in '{lang}'")
+                Check(d2.DialogMessage.Contains("RESTART_ERR") AndAlso Not d2.DialogMessage.Contains("{error}"),
+                      $"update_restart_failed interpolates error in '{lang}'")
+            Next
+        Finally
+            Try
+                If Directory.Exists(testRoot) Then Directory.Delete(testRoot, recursive:=True)
+            Catch
+            End Try
+        End Try
+    End Sub
 End Module

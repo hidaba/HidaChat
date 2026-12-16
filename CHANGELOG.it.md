@@ -5,6 +5,15 @@
 
 ---
 
+## [1.6.10-beta] - 2026-12-16
+
+### Pre-release / Beta — Handoff Protetto dell'Updater Post-Chiusura e Gestione Fallimenti Process.Start
+- **Gestione Fallimenti Avvio Updater e Prevenzione Stato Zombie (`UpdateChecker.vb`, `UpdateCheckPolicy.vb`, `Localization.vb`, `Constants.vb`, `Tests/SessionTests.vb` — TASK-0122)**:
+  - **Aggiunto** `UpdaterLaunchOutcome`, `UpdaterLaunchResult`, `BuildUpdaterLaunchFailedDialog`, `BuildUpdaterRestartFailedDialog`, `LaunchUpdaterWithFallback` ed `ExecuteUpdaterHandoff` in `UpdateCheckPolicy.vb` per racchiudere sia il `Process.Start` dell'updater compilato sia il `Process.Start` dello script `.bat` di fallback (inclusi controlli su handle di processo nullo) in un handoff protetto try/catch.
+  - **Corretto** il bug in `UpdateChecker.vb` (`PerformUpdateFromGitHubAsync`) che lasciava l'applicazione attiva in uno stato zombie inutilizzabile se `Process.Start` falliva dopo che `ForceExitForUpdateAsync` aveva già chiuso le sessioni WebView2 e rilasciato le risorse; il fallimento totale dell'avvio ora registra i dettagli su `data/updates.log`, rilascia `sessionLock`/`installLock` ed elimina gli artefatti temporanei (`tempZipPath`, `tempDir` ed eventuale `.bat` di fallback), ripristina il cursore, mostra una finestra modale di errore localizzata con opzione di riavvio di HidaChat e termina in modo pulito (`Environment.Exit(1)`).
+  - **Aggiunto** `update_launcher_failed_title`, `update_launcher_failed_prompt` e `update_restart_failed` in tutti e 5 i dizionari linguistici (`en`, `it`, `fr`, `es`, `de`) in `Localization.vb`.
+  - **Aggiunto** test unitari e di accettazione (`TestUpdaterLaunchFailureHandling`) in `Tests/SessionTests.vb` per verificare avvio primario, avvio batch di fallback, fallimenti simulati e reali di `Process.Start` su percorsi non validi, ordine della pulizia, percorsi di riavvio riuscito/fallito e parità di localizzazione su 5 lingue più fallback (1839 asserzioni di regressione superate).
+
 ## [1.6.9-beta] - 2026-12-15
 
 ### Pre-release / Beta — Messaggio Sui Permessi OTA Portabile e Allineamento Fallback Multilingua

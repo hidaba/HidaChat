@@ -41,16 +41,6 @@
   - **Acceptance Test**: Verify `UpdateChecker.vb` has no unused directory enumeration variables and compiles cleanly.
   - **Priority**: P3 (Low severity) | **Impact**: Low | **Effort**: Low
 
-- [ ] **TASK-0122** [Low] Handle Process.Start failure of updater script/process after ForceExitForUpdate to prevent orphan zombie state
-  - **File**: `UpdateChecker.vb`
-  - **Problem / Need**:
-    - If `Process.Start` of the update process or batch script fails (e.g. blocked by antivirus, security policy blocking executable launch from `%TEMP%`, or missing file) after `ForceExitForUpdateAsync` has already closed webviews and application resources, the app remains alive in a non-functional zombie state.
-  - **Fix to Implement**:
-    - Wrap `Process.Start` in a protected try/catch block before calling `Environment.Exit(0)`.
-    - If starting updater fails, display an explanatory error dialog to the user, log the failure to `updates.log`, and cleanly terminate or offer application restart.
-  - **Acceptance Test**: Simulate `Process.Start` failure (e.g. invalid executable path): verify a modal error dialog appears informing the user rather than leaving the app hung in a silent zombie state.
-  - **Priority**: P3 (Low severity) | **Impact**: Low | **Effort**: Low
-
 ## UI, UX & Visual Polish
 
 - [ ] **TASK-0046** [High] Privacy Mode / Anti-Snooping (Blur Mode / Screen Share Shield)

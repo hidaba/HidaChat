@@ -3,6 +3,7 @@ Option Strict On
 
 Imports System
 Imports System.Collections.Generic
+Imports System.Diagnostics
 Imports System.Globalization
 Imports System.IO
 Imports System.Net
@@ -145,6 +146,38 @@ Public Structure ParsedSemVer
     Public Prerelease As String
     Public BuildMetadata As String
 End Structure
+
+''' <summary>
+''' Outcome of attempting to start the compiled updater executable or its fallback batch script (TASK-0122).
+''' </summary>
+Public Enum UpdaterLaunchOutcome
+    PrimaryLaunched = 0
+    FallbackBatchLaunched = 1
+    Failed = 2
+End Enum
+
+''' <summary>
+''' Result of attempting updater handoff after <c>ForceExitForUpdateAsync</c>, including
+''' localized dialog payloads when both primary and fallback launches fail (TASK-0122).
+''' </summary>
+Public NotInheritable Class UpdaterLaunchResult
+    Public Property Outcome As UpdaterLaunchOutcome = UpdaterLaunchOutcome.Failed
+    Public ReadOnly Property Succeeded As Boolean
+        Get
+            Return Outcome <> UpdaterLaunchOutcome.Failed
+        End Get
+    End Property
+    Public Property PrimaryError As String = String.Empty
+    Public Property FallbackError As String = String.Empty
+    Public Property CombinedErrorDetail As String = String.Empty
+    Public Property FallbackBatchPath As String = String.Empty
+    Public Property DialogTitle As String = String.Empty
+    Public Property DialogMessage As String = String.Empty
+    Public Property RestartFailedTitle As String = String.Empty
+    Public Property RestartFailedMessage As String = String.Empty
+    Public Property RestartAttempted As Boolean = False
+    Public Property RestartSucceeded As Boolean = False
+End Class
 
 ''' <summary>
 ''' Centralizes SemVer 2.0 comparison, GitHub Releases API parsing, HTTP/network error classification,
@@ -679,6 +712,290 @@ Public Module UpdateCheckPolicy
             .DialogMessage = message,
             .DialogSeverity = UpdateDialogSeverity.Warning
         }
+    End Function
+
+    ''' <summary>
+    ''' Builds the localized error dialog shown when starting both the updater executable
+    ''' and the fallback batch script fails after <c>ForceExitForUpdateAsync</c> (TASK-0122).
+    ''' </summary>
+    Public Function BuildUpdaterLaunchFailedDialog(loc As AppLocalizations, errorDetail As String) As UpdateCheckDecision
+        Dim cleanErr = If(String.IsNullOrWhiteSpace(errorDetail), "Unknown error", errorDetail.Trim())
+        Dim fallbackMessage =
+            "Failed to launch the updater process or fallback script (for example, blocked by antivirus, security policy, or missing file):" & vbCrLf & vbCrLf &
+            "{error}" & vbCrLf & vbCrLf &
+            "HidaChat has already closed active sessions to prepare for the update and must close now." & vbCrLf & vbCrLf &
+            "Would you like to restart HidaChat now?"
+
+        Dim title = GetLocText(loc, "update_launcher_failed_title", "Updater Launch Failed")
+        Dim message = GetLocText(
+            loc,
+            "update_launcher_failed_prompt",
+            fallbackMessage,
+            New Dictionary(Of String, String) From {{"error", cleanErr}}
+        )
+
+        Return New UpdateCheckDecision With {
+            .ShouldNotifyUser = True,
+            .DialogTitle = title,
+            .DialogMessage = message,
+            .DialogSeverity = UpdateDialogSeverity.ErrorAlert
+        }
+    End Function
+
+    ''' <summary>
+    ''' Builds the localized error dialog shown if restarting the current application binary
+    ''' also fails after an updater launch failure (TASK-0122).
+    ''' </summary>
+    Public Function BuildUpdaterRestartFailedDialog(loc As AppLocalizations, errorDetail As String) As UpdateCheckDecision
+        Dim cleanErr = If(String.IsNullOrWhiteSpace(errorDetail), "Unknown error", errorDetail.Trim())
+        Dim fallbackMessage =
+            "Unable to restart HidaChat automatically:" & vbCrLf & vbCrLf &
+            "{error}" & vbCrLf & vbCrLf &
+            "Please start HidaChat manually."
+
+        Dim title = GetLocText(loc, "update_launcher_failed_title", "Updater Launch Failed")
+        Dim message = GetLocText(
+            loc,
+            "update_restart_failed",
+            fallbackMessage,
+            New Dictionary(Of String, String) From {{"error", cleanErr}}
+        )
+
+        Return New UpdateCheckDecision With {
+            .ShouldNotifyUser = True,
+            .DialogTitle = title,
+            .DialogMessage = message,
+            .DialogSeverity = UpdateDialogSeverity.ErrorAlert
+        }
+    End Function
+
+    Private Function DefaultStartProcess(psi As ProcessStartInfo) As Boolean
+        If psi Is Nothing Then Return False
+        Using proc = Process.Start(psi)
+            Return proc IsNot Nothing
+        End Using
+    End Function
+
+    ''' <summary>
+    ''' Attempts to start the compiled updater process and falls back to the resilient batch script
+    ''' inside a protected try/catch flow, never throwing unhandled launch exceptions (TASK-0122).
+    ''' </summary>
+    Public Function LaunchUpdaterWithFallback(
+        updaterExe As String,
+        updaterArgs As String,
+        sourceDir As String,
+        installDir As String,
+        latestVersion As String,
+        callerPid As Integer,
+        tempRoot As String,
+        tempDir As String,
+        tempZipPath As String,
+        updateSessionId As String,
+        logFilePath As String,
+        loc As AppLocalizations,
+        Optional startProcessFunc As Func(Of ProcessStartInfo, Boolean) = Nothing,
+        Optional logAction As Action(Of String) = Nothing
+    ) As UpdaterLaunchResult
+        Dim launcher As Func(Of ProcessStartInfo, Boolean) = If(startProcessFunc, AddressOf DefaultStartProcess)
+
+        Try
+            If String.IsNullOrWhiteSpace(updaterExe) Then
+                Throw New ArgumentException("Updater executable path is empty.", NameOf(updaterExe))
+            End If
+
+            Dim primaryPsi As New ProcessStartInfo With {
+                .FileName = updaterExe,
+                .Arguments = If(updaterArgs, String.Empty),
+                .UseShellExecute = True
+            }
+            If Not launcher(primaryPsi) Then
+                Throw New InvalidOperationException($"Process.Start returned no process handle for '{updaterExe}'.")
+            End If
+
+            Return New UpdaterLaunchResult With {
+                .Outcome = UpdaterLaunchOutcome.PrimaryLaunched
+            }
+        Catch primaryEx As Exception
+            logAction?.Invoke($"Failed to launch compiled updater process '{updaterExe}': {primaryEx.Message}. Falling back to resilient batch script.")
+
+            Dim fallbackBatchPath = Path.Combine(
+                If(String.IsNullOrWhiteSpace(tempRoot), Path.GetTempPath(), tempRoot),
+                $"HidaChat_Update_{If(String.IsNullOrWhiteSpace(updateSessionId), Guid.NewGuid().ToString("N"), updateSessionId)}.bat"
+            )
+
+            Try
+                Dim batchContent = UpdateScriptPolicy.GenerateUpdateBatchScript(
+                    sourceDir:=sourceDir,
+                    installDir:=installDir,
+                    targetExeName:="HidaChat.exe",
+                    latestVersion:=latestVersion,
+                    callerPid:=callerPid,
+                    tempDir:=tempDir,
+                    tempZipPath:=tempZipPath,
+                    logFilePath:=logFilePath
+                )
+                UpdateScriptPolicy.WriteUpdateBatchFile(fallbackBatchPath, batchContent)
+
+                Dim fallbackPsi As New ProcessStartInfo With {
+                    .FileName = "cmd.exe",
+                    .Arguments = $"/c """"{fallbackBatchPath}""""",
+                    .UseShellExecute = True
+                }
+                If Not launcher(fallbackPsi) Then
+                    Throw New InvalidOperationException($"Process.Start returned no process handle for fallback script '{fallbackBatchPath}'.")
+                End If
+
+                Return New UpdaterLaunchResult With {
+                    .Outcome = UpdaterLaunchOutcome.FallbackBatchLaunched,
+                    .PrimaryError = primaryEx.Message,
+                    .FallbackBatchPath = fallbackBatchPath
+                }
+            Catch fallbackEx As Exception
+                Try
+                    If File.Exists(fallbackBatchPath) Then File.Delete(fallbackBatchPath)
+                Catch
+                End Try
+
+                Dim exeLabel = If(String.IsNullOrWhiteSpace(updaterExe), "HidaChat.exe", Path.GetFileName(updaterExe))
+                Dim combinedError =
+                    $"Primary updater ({exeLabel}): {primaryEx.Message}" & vbCrLf &
+                    $"Fallback script: {fallbackEx.Message}"
+
+                logAction?.Invoke($"CRITICAL: Both compiled updater and fallback batch script failed to start after ForceExitForUpdateAsync. {combinedError.Replace(vbCrLf, " | ")}")
+
+                Dim failDialog = BuildUpdaterLaunchFailedDialog(loc, combinedError)
+                Dim restartFailDialog = BuildUpdaterRestartFailedDialog(loc, String.Empty)
+
+                Return New UpdaterLaunchResult With {
+                    .Outcome = UpdaterLaunchOutcome.Failed,
+                    .PrimaryError = primaryEx.Message,
+                    .FallbackError = fallbackEx.Message,
+                    .CombinedErrorDetail = combinedError,
+                    .FallbackBatchPath = fallbackBatchPath,
+                    .DialogTitle = failDialog.DialogTitle,
+                    .DialogMessage = failDialog.DialogMessage,
+                    .RestartFailedTitle = restartFailDialog.DialogTitle,
+                    .RestartFailedMessage = restartFailDialog.DialogMessage
+                }
+            End Try
+        End Try
+    End Function
+
+    ''' <summary>
+    ''' Executes the post-shutdown updater handoff: launches the updater (with fallback), or on total failure
+    ''' cleans up locks/temp artifacts, displays an explanatory error dialog offering application restart,
+    ''' and cleanly terminates the process so it never remains in an orphan zombie state (TASK-0122).
+    ''' </summary>
+    Public Function ExecuteUpdaterHandoff(
+        updaterExe As String,
+        updaterArgs As String,
+        sourceDir As String,
+        installDir As String,
+        latestVersion As String,
+        callerPid As Integer,
+        tempRoot As String,
+        tempDir As String,
+        tempZipPath As String,
+        updateSessionId As String,
+        logFilePath As String,
+        loc As AppLocalizations,
+        Optional onLaunchSucceeded As Action = Nothing,
+        Optional cleanupBeforeDialogAction As Action = Nothing,
+        Optional confirmRestartFunc As Func(Of String, String, Boolean) = Nothing,
+        Optional showErrorAction As Action(Of String, String) = Nothing,
+        Optional exitProcessAction As Action(Of Integer) = Nothing,
+        Optional startProcessFunc As Func(Of ProcessStartInfo, Boolean) = Nothing,
+        Optional logAction As Action(Of String) = Nothing
+    ) As UpdaterLaunchResult
+        Dim result = LaunchUpdaterWithFallback(
+            updaterExe:=updaterExe,
+            updaterArgs:=updaterArgs,
+            sourceDir:=sourceDir,
+            installDir:=installDir,
+            latestVersion:=latestVersion,
+            callerPid:=callerPid,
+            tempRoot:=tempRoot,
+            tempDir:=tempDir,
+            tempZipPath:=tempZipPath,
+            updateSessionId:=updateSessionId,
+            logFilePath:=logFilePath,
+            loc:=loc,
+            startProcessFunc:=startProcessFunc,
+            logAction:=logAction
+        )
+
+        If result.Succeeded Then
+            onLaunchSucceeded?.Invoke()
+            If exitProcessAction IsNot Nothing Then
+                exitProcessAction(0)
+            Else
+                Environment.Exit(0)
+            End If
+            Return result
+        End If
+
+        ' Clean up locks, wait cursor, and temporary files before showing the modal prompt or restarting.
+        If cleanupBeforeDialogAction IsNot Nothing Then
+            Try
+                cleanupBeforeDialogAction()
+            Catch cleanupEx As Exception
+                logAction?.Invoke($"Post-failure cleanup warning: {cleanupEx.Message}")
+            End Try
+        End If
+
+        Dim shouldRestart As Boolean = False
+        If confirmRestartFunc IsNot Nothing Then
+            Try
+                shouldRestart = confirmRestartFunc(result.DialogMessage, result.DialogTitle)
+            Catch dialogEx As Exception
+                logAction?.Invoke($"Updater failure dialog error: {dialogEx.Message}")
+            End Try
+        ElseIf showErrorAction IsNot Nothing Then
+            Try
+                showErrorAction(result.DialogMessage, result.DialogTitle)
+            Catch dialogEx As Exception
+                logAction?.Invoke($"Updater failure error dialog error: {dialogEx.Message}")
+            End Try
+        End If
+
+        If shouldRestart Then
+            result.RestartAttempted = True
+            Dim launcher As Func(Of ProcessStartInfo, Boolean) = If(startProcessFunc, AddressOf DefaultStartProcess)
+            Dim targetExe = If(String.IsNullOrWhiteSpace(installDir), String.Empty, Path.Combine(installDir, "HidaChat.exe"))
+            Try
+                If String.IsNullOrWhiteSpace(targetExe) Then
+                    Throw New FileNotFoundException("Application executable path could not be resolved.", targetExe)
+                End If
+                Dim restartPsi As New ProcessStartInfo With {
+                    .FileName = targetExe,
+                    .WorkingDirectory = installDir,
+                    .UseShellExecute = True
+                }
+                If Not launcher(restartPsi) Then
+                    Throw New InvalidOperationException($"Process.Start returned no process handle for '{targetExe}'.")
+                End If
+                result.RestartSucceeded = True
+                logAction?.Invoke($"Relaunched existing application binary after updater launch failure: '{targetExe}'.")
+            Catch restartEx As Exception
+                result.RestartSucceeded = False
+                logAction?.Invoke($"Failed to restart HidaChat after updater launch failure: {restartEx.Message}")
+                Dim restartDialog = BuildUpdaterRestartFailedDialog(loc, restartEx.Message)
+                result.RestartFailedTitle = restartDialog.DialogTitle
+                result.RestartFailedMessage = restartDialog.DialogMessage
+                Try
+                    showErrorAction?.Invoke(restartDialog.DialogMessage, restartDialog.DialogTitle)
+                Catch
+                End Try
+            End Try
+        End If
+
+        If exitProcessAction IsNot Nothing Then
+            exitProcessAction(1)
+        Else
+            Environment.Exit(1)
+        End If
+
+        Return result
     End Function
 
     ''' <summary>

@@ -3,6 +3,16 @@
 [![Italiano](https://img.shields.io/badge/Lingua-Italiano-green.svg)](DONE.it.md)
 [![English](https://img.shields.io/badge/Language-English-blue.svg)](DONE.md)
 
+## 2026-12-16
+
+- [x] **TASK-0122** [Bassa] Gestione del fallimento di Process.Start dello script o updater dopo ForceExitForUpdate per evitare stato zombie orfano
+  - Risultato:
+    - Aggiunti `UpdaterLaunchOutcome`, `UpdaterLaunchResult`, `BuildUpdaterLaunchFailedDialog`, `BuildUpdaterRestartFailedDialog`, `LaunchUpdaterWithFallback` ed `ExecuteUpdaterHandoff` in `UpdateCheckPolicy.vb` per racchiudere sia il `Process.Start` dell'updater compilato sia il `Process.Start` dello script `.bat` di fallback (incluso il controllo su handle di processo nullo) in un flusso protetto try/catch.
+    - Aggiornato `UpdateChecker.vb` (`PerformUpdateFromGitHubAsync`) per invocare `UpdateCheckPolicy.ExecuteUpdaterHandoff` dopo `ForceExitForUpdateAsync`, assicurando che il fallimento totale dell'avvio registri i dettagli `CRITICAL:` su `data/updates.log`, rilasci `sessionLock` e `installLock`, elimini gli artefatti temporanei (`tempZipPath`, `tempDir` ed eventuale `.bat` di fallback), ripristini `Mouse.OverrideCursor`, mostri una finestra modale di errore localizzata con proposta di riavvio e termini in modo pulito (`Environment.Exit(1)`) evitando stati zombie orfani.
+    - Aggiunte le chiavi localizzate `update_launcher_failed_title`, `update_launcher_failed_prompt` e `update_restart_failed` in tutti e 5 i dizionari linguistici (`EnStrings`, `ItStrings`, `FrStrings`, `EsStrings`, `DeStrings`) in `Localization.vb`.
+    - Aggiunto `TestUpdaterLaunchFailureHandling` in `Tests/SessionTests.vb` per verificare avvio primario, avvio batch di fallback, fallimento totale (incluso fallimento reale di `Process.Start` su percorso eseguibile non valido), ordine pulizia-prima-del-dialogo, riavvio opzionale (riuscito e fallito) e verifica su tutte e 5 le lingue più il fallback.
+  - Verifica: Superati `dotnet build WhatsAppVB\HidaChat.vbproj --nologo` (0 avvisi, 0 errori) e `Tests/HidaChat.SessionTests.vbproj` (1839 asserzioni di regressione superate).
+
 ## 2026-12-15
 
 - [x] **TASK-0121** [Bassa] Messaggio di errore sui permessi errato che suggerisce la cartella di sistema protetta C:\Programmi\HidaChat

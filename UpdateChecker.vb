@@ -678,7 +678,9 @@ Public Class UpdateChecker
                     dialog = Nothing
                 End If
 
-                ' Launch the autonomous updater process with session parameters including root temporary directory (TASK-0091, TASK-0092)
+                ' Launch the autonomous updater process (with batch fallback) inside a protected handoff
+                ' so any Process.Start failure after ForceExitForUpdateAsync displays an error dialog,
+                ' logs to updates.log, offers restart, and cleanly exits instead of leaving a zombie state (TASK-0122).
                 Dim safeSourceDir = UpdateScriptPolicy.NormalizePathForArgument(sourceDir)
                 Dim safeInstallDir = UpdateScriptPolicy.NormalizePathForArgument(installDir)
                 Dim safeTempDir = UpdateScriptPolicy.NormalizePathForArgument(tempDir)
@@ -687,40 +689,74 @@ Public Class UpdateChecker
                 Dim updaterArgs = $"--apply-update {Environment.ProcessId} ""{safeSourceDir}"" ""{safeInstallDir}"" ""{latestVersion}"" ""{langCode}"" ""{safeTempZipPath}"" ""{safeTempDir}"""
                 Log($"Starting updater process: {updaterExe} {updaterArgs}")
 
-                Try
-                    Process.Start(New ProcessStartInfo With {
-                        .FileName = updaterExe,
-                        .Arguments = updaterArgs,
-                        .UseShellExecute = True
-                    })
-                    updateLaunched = True
-                Catch startEx As Exception
-                    Log($"Failed to launch compiled updater process, falling back to resilient batch script: {startEx.Message}")
-                    Dim fallbackBatchPath = Path.Combine(tempRoot, $"HidaChat_Update_{updateSessionId}.bat")
-                    Dim batchContent = UpdateScriptPolicy.GenerateUpdateBatchScript(
-                        sourceDir:=sourceDir,
-                        installDir:=installDir,
-                        targetExeName:="HidaChat.exe",
-                        latestVersion:=latestVersion,
-                        callerPid:=Environment.ProcessId,
-                        tempDir:=tempDir,
-                        tempZipPath:=tempZipPath,
-                        logFilePath:=Path.Combine(installDir, "data", "updates.log")
-                    )
-                    UpdateScriptPolicy.WriteUpdateBatchFile(fallbackBatchPath, batchContent)
-                    Process.Start(New ProcessStartInfo With {
-                        .FileName = "cmd.exe",
-                        .Arguments = $"/c """"{fallbackBatchPath}""""",
-                        .UseShellExecute = True
-                    })
-                    updateLaunched = True
-                End Try
+                UpdateCheckPolicy.ExecuteUpdaterHandoff(
+                    updaterExe:=updaterExe,
+                    updaterArgs:=updaterArgs,
+                    sourceDir:=sourceDir,
+                    installDir:=installDir,
+                    latestVersion:=latestVersion,
+                    callerPid:=Environment.ProcessId,
+                    tempRoot:=tempRoot,
+                    tempDir:=tempDir,
+                    tempZipPath:=tempZipPath,
+                    updateSessionId:=updateSessionId,
+                    logFilePath:=Path.Combine(installDir, "data", "updates.log"),
+                    loc:=loc,
+                    onLaunchSucceeded:=Sub()
+                        updateLaunched = True
+                        ' Preserve the lock file path on disk so the updater process can re-acquire it after caller exit.
+                        sessionLock.KeepLockFileOnDispose = True
+                    End Sub,
+                    cleanupBeforeDialogAction:=Sub()
+                        If Application.Current IsNot Nothing Then
+                            Try
+                                If Application.Current.Dispatcher.CheckAccess() Then
+                                    System.Windows.Input.Mouse.OverrideCursor = Nothing
+                                Else
+                                    Application.Current.Dispatcher.Invoke(Sub()
+                                        System.Windows.Input.Mouse.OverrideCursor = Nothing
+                                    End Sub)
+                                End If
+                            Catch
+                            End Try
+                        End If
 
-                ' Preserve the lock file path on disk so the updater process can re-acquire it after caller exit.
-                sessionLock.KeepLockFileOnDispose = True
+                        If sessionLock IsNot Nothing Then
+                            Try
+                                sessionLock.KeepLockFileOnDispose = False
+                                sessionLock.Dispose()
+                            Catch
+                            End Try
+                            sessionLock = Nothing
+                        End If
 
-                ' Browser and user data are saved and closed. Exit only this caller process to allow binary file replacement.
-                Environment.Exit(0)
+                        Try
+                            If File.Exists(tempZipPath) Then File.Delete(tempZipPath)
+                        Catch
+                        End Try
+                        Try
+                            If Directory.Exists(tempDir) Then Directory.Delete(tempDir, True)
+                        Catch
+                        End Try
+
+                        If installLock IsNot Nothing Then
+                            Try
+                                installLock.Dispose()
+                            Catch
+                            End Try
+                        End If
+                    End Sub,
+                    confirmRestartFunc:=Function(message, title)
+                        Return ShowMessageBoxConfirm(message, title, MessageBoxButton.YesNo, MessageBoxImage.Error) = MessageBoxResult.Yes
+                    End Function,
+                    showErrorAction:=Sub(message, title)
+                        ShowMessageBox(message, title, MessageBoxButton.OK, MessageBoxImage.Error)
+                    End Sub,
+                    exitProcessAction:=Sub(exitCode)
+                        Environment.Exit(exitCode)
+                    End Sub,
+                    logAction:=AddressOf Log
+                )
 
             Catch ex As Exception
                 Log($"Update execution failed: {ex.Message}")

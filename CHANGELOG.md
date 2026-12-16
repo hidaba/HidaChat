@@ -5,6 +5,15 @@
 
 ---
 
+## [1.6.10-beta] - 2026-12-16
+
+### Pre-release / Beta — Safe Post-Shutdown Updater Handoff & Process.Start Failure Recovery
+- **Updater Launch Failure Handling & Anti-Zombie Recovery (`UpdateChecker.vb`, `UpdateCheckPolicy.vb`, `Localization.vb`, `Constants.vb`, `Tests/SessionTests.vb` — TASK-0122)**:
+  - **Added** `UpdaterLaunchOutcome`, `UpdaterLaunchResult`, `BuildUpdaterLaunchFailedDialog`, `BuildUpdaterRestartFailedDialog`, `LaunchUpdaterWithFallback`, and `ExecuteUpdaterHandoff` in `UpdateCheckPolicy.vb` to wrap both the compiled updater `Process.Start` and fallback `.bat` script `Process.Start` (including null process handle checks) inside a protected try/catch handoff.
+  - **Fixed** `UpdateChecker.vb` (`PerformUpdateFromGitHubAsync`) leaving the application alive in a non-functional zombie state when `Process.Start` fails after `ForceExitForUpdateAsync` has already closed WebView2 sessions and released resources; total handoff failure now logs details to `data/updates.log`, releases `sessionLock`/`installLock` and cleans up temporary artifacts (`tempZipPath`, `tempDir`, and any fallback `.bat`), resets the wait cursor, displays a localized modal error dialog offering to restart HidaChat, and cleanly terminates (`Environment.Exit(1)`).
+  - **Added** `update_launcher_failed_title`, `update_launcher_failed_prompt`, and `update_restart_failed` across all 5 language dictionaries (`en`, `it`, `fr`, `es`, `de`) in `Localization.vb`.
+  - **Added** unit and acceptance tests (`TestUpdaterLaunchFailureHandling`) in `Tests/SessionTests.vb` verifying primary launch, fallback batch launch, simulated and real invalid-path `Process.Start` failures, cleanup ordering, restart success/failure paths, and 5-language + fallback localization parity (1839 passing regression assertions).
+
 ## [1.6.9-beta] - 2026-12-15
 
 ### Pre-release / Beta — Portable OTA Permission Guidance & Multilingual Fallback Alignment
