@@ -564,10 +564,15 @@ Public Class SettingsWindow
 
     Private Async Sub TxtAccountName_LostFocus(sender As Object, e As RoutedEventArgs)
         If _accountManager Is Nothing Then Return
-        Dim txt = CType(sender, TextBox)
+        Dim txt = TryCast(sender, TextBox)
+        If txt Is Nothing Then Return
         Dim acc = TryCast(txt.DataContext, AppAccounts)
-        If acc IsNot Nothing AndAlso Not String.IsNullOrWhiteSpace(txt.Text) Then
-            Await _accountManager.UpdateAccountNameAsync(acc.Id, txt.Text.Trim())
+        If acc Is Nothing Then Return
+
+        Dim updated = Await _accountManager.UpdateAccountNameAsync(acc.Id, txt.Text)
+        ' Restore the valid persisted name if the rename was rejected or normalized (TASK-0098).
+        If Not updated OrElse Not String.Equals(txt.Text, acc.Name, StringComparison.Ordinal) Then
+            txt.Text = If(acc.Name, String.Empty)
         End If
     End Sub
 

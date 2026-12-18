@@ -488,6 +488,7 @@ Module SessionTests
             Await TestProfileCleanupAsync()
             TestInsufficientPermissionsMessage()
             TestUpdaterLaunchFailureHandling()
+            TestAccountRenameAndRemovalSafety()
         Finally
             NetworkProfileSync.ReleaseSessionLock("unit")
             Directory.Delete(testRoot, recursive:=True)
@@ -4318,5 +4319,85 @@ Module SessionTests
             Catch
             End Try
         End Try
+    End Sub
+
+    Private Sub TestAccountRenameAndRemovalSafety()
+        Dim accounts As New List(Of (Id As String, Name As String)) From {
+            ("acc_1", "Work"),
+            ("acc_2", "Personal"),
+            ("acc_3", "  Support  "),
+            (Nothing, "CorruptEntry"),
+            ("acc_4", Nothing)
+        }
+
+        ' 1. Reject empty, whitespace, and null names
+        For Each badName In {DirectCast(Nothing, String), "", "   ", vbTab & " " & vbCrLf}
+            Dim r = AccountLoadSafetyPolicy.ValidateAccountNameChange("acc_1", badName, accounts)
+            Check(Not r.IsValid AndAlso r.Status = AccountRenameValidationStatus.EmptyOrWhitespace AndAlso r.NormalizedName Is Nothing,
+                  $"ValidateAccountNameChange rejects empty/whitespace name ({If(badName Is Nothing, "<null>", badName.Length.ToString() & " chars")})")
+        Next
+
+        ' 2. Reject invalid accountId or null/missing accounts
+        Dim invalidAcc1 = AccountLoadSafetyPolicy.ValidateAccountNameChange(Nothing, "ValidName", accounts)
+        Check(Not invalidAcc1.IsValid AndAlso invalidAcc1.Status = AccountRenameValidationStatus.InvalidAccount,
+              "ValidateAccountNameChange rejects null accountId")
+        Dim invalidAcc2 = AccountLoadSafetyPolicy.ValidateAccountNameChange("acc_missing", "ValidName", accounts)
+        Check(Not invalidAcc2.IsValid AndAlso invalidAcc2.Status = AccountRenameValidationStatus.InvalidAccount,
+              "ValidateAccountNameChange rejects unknown accountId")
+        Dim invalidAcc3 = AccountLoadSafetyPolicy.ValidateAccountNameChange("acc_1", "ValidName", Nothing)
+        Check(Not invalidAcc3.IsValid AndAlso invalidAcc3.Status = AccountRenameValidationStatus.InvalidAccount,
+              "ValidateAccountNameChange rejects null accounts collection")
+
+        ' 3. Reject duplicate names used by other accounts (exact, case-insensitive, whitespace-padded)
+        For Each dupName In {"Personal", "personal", "PERSONAL", "  personal  ", "Support"}
+            Dim r = AccountLoadSafetyPolicy.ValidateAccountNameChange("acc_1", dupName, accounts)
+            Check(Not r.IsValid AndAlso r.Status = AccountRenameValidationStatus.DuplicateName AndAlso r.NormalizedName Is Nothing,
+                  $"ValidateAccountNameChange rejects duplicate name '{dupName}' for acc_1")
+        Next
+
+        ' 4. Accept valid new names and same-account case adjustments, trimming surrounding whitespace
+        Dim validNew = AccountLoadSafetyPolicy.ValidateAccountNameChange("acc_1", "  Sales Team  ", accounts)
+        Check(validNew.IsValid AndAlso validNew.Status = AccountRenameValidationStatus.Valid AndAlso validNew.NormalizedName = "Sales Team",
+              "ValidateAccountNameChange accepts distinct name and trims whitespace")
+
+        Dim validSameCase = AccountLoadSafetyPolicy.ValidateAccountNameChange("acc_1", "work", accounts)
+        Check(validSameCase.IsValid AndAlso validSameCase.NormalizedName = "work",
+              "ValidateAccountNameChange allows case change on the same account")
+
+        Dim validNullTarget = AccountLoadSafetyPolicy.ValidateAccountNameChange("acc_4", "Recovered", accounts)
+        Check(validNullTarget.IsValid AndAlso validNullTarget.NormalizedName = "Recovered",
+              "ValidateAccountNameChange allows renaming an account whose prior name was null")
+
+        ' 5. Null-safe current account checks during removal
+        Check(AccountLoadSafetyPolicy.ShouldReassignCurrentAccountOnRemoval(Nothing, "acc_1"),
+              "ShouldReassignCurrentAccountOnRemoval safely returns True when currentAccountId is Nothing")
+        Check(AccountLoadSafetyPolicy.ShouldReassignCurrentAccountOnRemoval("  ", "acc_1"),
+              "ShouldReassignCurrentAccountOnRemoval safely returns True when currentAccountId is whitespace")
+        Check(AccountLoadSafetyPolicy.ShouldReassignCurrentAccountOnRemoval("acc_1", "acc_1"),
+              "ShouldReassignCurrentAccountOnRemoval returns True when removing the active account")
+        Check(Not AccountLoadSafetyPolicy.ShouldReassignCurrentAccountOnRemoval("acc_2", "acc_1"),
+              "ShouldReassignCurrentAccountOnRemoval returns False when removing a non-active account")
+
+        ' 6. Fallback active account selection after removal
+        Check(AccountLoadSafetyPolicy.SelectFallbackActiveAccountId(Nothing) Is Nothing,
+              "SelectFallbackActiveAccountId returns Nothing for null sequence")
+        Check(AccountLoadSafetyPolicy.SelectFallbackActiveAccountId(Array.Empty(Of (Id As String, IsActive As Boolean))()) Is Nothing,
+              "SelectFallbackActiveAccountId returns Nothing for empty sequence")
+
+        Dim remainingWithActive = New(Id As String, IsActive As Boolean)() {
+            (Nothing, True),
+            ("acc_2", False),
+            ("acc_3", True)
+        }
+        Check(AccountLoadSafetyPolicy.SelectFallbackActiveAccountId(remainingWithActive) = "acc_3",
+              "SelectFallbackActiveAccountId skips null IDs and prefers active remaining account")
+
+        Dim remainingNoActive = New(Id As String, IsActive As Boolean)() {
+            ("", False),
+            ("acc_2", False),
+            ("acc_3", False)
+        }
+        Check(AccountLoadSafetyPolicy.SelectFallbackActiveAccountId(remainingNoActive) = "acc_2",
+              "SelectFallbackActiveAccountId falls back to first non-empty remaining account ID")
     End Sub
 End Module

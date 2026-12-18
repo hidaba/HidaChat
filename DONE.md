@@ -3,6 +3,17 @@
 [![English](https://img.shields.io/badge/Language-English-blue.svg)](DONE.md)
 [![Italiano](https://img.shields.io/badge/Lingua-Italiano-green.svg)](DONE.it.md)
 
+## 2026-12-18
+
+- [x] **TASK-0098** [Low] Missing validity checks and null-safety in UpdateAccountNameAsync and RemoveAccountAsync
+  - Result:
+    - Added `AccountRenameValidationStatus`, `AccountRenameValidationResult`, `ValidateAccountNameChange`, `ShouldReassignCurrentAccountOnRemoval`, and `SelectFallbackActiveAccountId` in `AccountLoadSafetyPolicy.vb` to enforce trimmed non-empty account names, case-insensitive duplicate name rejection across other accounts, and null-safe current account selection logic.
+    - Updated `AccountManager.UpdateAccountNameAsync` in `AccountManager.vb` to return `Task(Of Boolean)`, validate and normalize `newName` via `AccountLoadSafetyPolicy.ValidateAccountNameChange`, ignore empty/whitespace/duplicate names without mutating `_accounts` or saving, and avoid redundant writes when the trimmed name is unchanged.
+    - Updated `AccountManager.RemoveAccountAsync` in `AccountManager.vb` with null-safety guards on `_accounts`, `accountId`, and `_currentAccount` (using `ShouldReassignCurrentAccountOnRemoval` and `SelectFallbackActiveAccountId` without dereferencing a null `_currentAccount.Id`) and guarded `_settingsController Is Nothing` in `SaveAccountsAsync`.
+    - Updated `SettingsWindow.xaml` (changed account name `ModernTextBox` binding to `Mode=OneWay`) and `SettingsWindow.xaml.vb` (`TxtAccountName_LostFocus`) so invalid or duplicate edits do not prematurely overwrite `AppAccounts.Name` and automatically revert the textbox to the persisted valid name.
+    - Added `TestAccountRenameAndRemovalSafety` in `Tests/SessionTests.vb` covering empty/whitespace/null names, unknown account IDs, exact/case-insensitive/padded duplicate names, same-account case adjustments, null-safe removal checks, and fallback active account selection, plus end-to-end `AccountManager` smoke verification.
+  - Verification: Passed `dotnet build WhatsAppVB\HidaChat.vbproj --nologo` (0 warnings, 0 errors), `Tests/HidaChat.SessionTests.vbproj` (1862 passing regression assertions), real-type `AccountManager` smoke test, and UI static checks (`Test-UiLayouts.ps1`, `Find-HardcodedUiIssues.ps1`, `Test-UiDependencies.ps1`).
+
 ## 2026-12-16
 
 - [x] **TASK-0122** [Low] Handle Process.Start failure of updater script/process after ForceExitForUpdate to prevent orphan zombie state

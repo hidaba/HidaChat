@@ -5,6 +5,16 @@
 
 ---
 
+## [1.6.11-beta] - 2026-12-18
+
+### Pre-release / Beta — Validazione Rinomina Account e Rimozione Account Null-Safe
+- **Validazione Rinomina Account e Null-Safety (`AccountLoadSafetyPolicy.vb`, `AccountManager.vb`, `SettingsWindow.xaml`, `SettingsWindow.xaml.vb`, `Constants.vb`, `Tests/SessionTests.vb` — TASK-0098)**:
+  - **Aggiunto** `AccountRenameValidationStatus`, `AccountRenameValidationResult`, `ValidateAccountNameChange`, `ShouldReassignCurrentAccountOnRemoval` e `SelectFallbackActiveAccountId` in `AccountLoadSafetyPolicy.vb` per validare nomi account non vuoti (con trim), rifiutare duplicati case-insensitive tra altri account e risolvere in sicurezza la selezione attiva di fallback senza dereferenziare riferimenti nulli.
+  - **Corretto** il bug in `AccountManager.UpdateAccountNameAsync` che accettava stringhe vuote, di soli spazi o nomi duplicati già in uso da altri account, restituendo `Task(Of Boolean)` in modo che i tentativi non validi vengano ignorati senza alterare `_accounts` né eseguire salvataggi ridondanti.
+  - **Corretto** il comportamento di null-safety in `AccountManager.RemoveAccountAsync` e `SaveAccountsAsync` proteggendo `_accounts`, `accountId`, `_currentAccount` e `_settingsController`, prevenendo `NullReferenceException` quando `_currentAccount` non è inizializzato o è in transizione durante la rimozione.
+  - **Modificato** il binding del `ModernTextBox` del nome account in `SettingsWindow.xaml` a `Mode=OneWay` e aggiornato `TxtAccountName_LostFocus` in `SettingsWindow.xaml.vb` affinché le modifiche rifiutate o con spazi superflui ripristinino automaticamente il nome valido salvato.
+  - **Aggiunto** test unitari e di accettazione (`TestAccountRenameAndRemovalSafety`) in `Tests/SessionTests.vb` su nomi vuoti/spazi/nulli, ID account sconosciuti, nomi duplicati, variazioni di maiuscole/minuscole sullo stesso account, controlli null-safe nella rimozione e selezione di fallback dell'account attivo (1862 asserzioni di regressione superate).
+
 ## [1.6.10-beta] - 2026-12-16
 
 ### Pre-release / Beta — Handoff Protetto dell'Updater Post-Chiusura e Gestione Fallimenti Process.Start

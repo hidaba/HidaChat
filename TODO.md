@@ -5,19 +5,6 @@
 
 ---
 
-## Security, Sessions & Core Reliability
-
-- [ ] **TASK-0098** [Low] Missing validity checks and null-safety in UpdateAccountNameAsync and RemoveAccountAsync
-  - **File**: `AccountManager.vb` (`UpdateAccountNameAsync`, `RemoveAccountAsync` methods)
-  - **Problem / Need**:
-    1. `UpdateAccountNameAsync` accepted empty strings, whitespace-only strings, or duplicate names already in use by other accounts, degrading tab readability.
-    2. `RemoveAccountAsync` accessed `_currentAccount.Id` without prior `_currentAccount IsNot Nothing` check, risking `NullReferenceException` if current selection was in transition or uninitialized.
-  - **Fix to Implement**:
-    - In `UpdateAccountNameAsync`, validate `newName`: discard or reject empty/whitespace strings (`String.IsNullOrWhiteSpace`) and names already present in `_accounts` collection.
-    - In `RemoveAccountAsync`, add null-safety check on `_currentAccount` before accessing `Id` property.
-  - **Acceptance Test**: Verify attempts to rename an account with empty or duplicate name are ignored, and removing an account with null `_currentAccount` does not throw exceptions.
-  - **Priority**: P3 (Low severity) | **Impact**: Low | **Effort**: Low
-
 ## OTA Updates & Lifecycle
 
 - [ ] **TASK-0099** [Low] MessageBox dialogs in UpdateChecker.vb hardcoded in Italian instead of multilingual (Localization.vb)

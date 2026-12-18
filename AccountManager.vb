@@ -931,6 +931,7 @@ Public Class AccountManager
         End If
 
         If Not _isDirty AndAlso Not force Then Return
+        If _settingsController Is Nothing Then Return
 
         Dim settings = Await _settingsController.ReadSettingsAsync()
         
@@ -999,16 +1000,16 @@ Public Class AccountManager
     End Function
 
     ''' <summary>
-    ''' Rimuove un account specificato, rilascio delle relative risorse WebView2 ed eliminazione dei dati di profilo da disco.
+    ''' Removes the specified account, releases its WebView2 resources, and deletes its profile data from disk.
     ''' </summary>
-    ''' <param name="accountId">Identificativo dell'account da rimuovere.</param>
+    ''' <param name="accountId">Identifier of the account to remove.</param>
     Public Async Function RemoveAccountAsync(accountId As String) As Task
-        If _accounts.Count <= 1 Then
-            Debug.WriteLine("Cannot remove the last account.")
+        If _accounts Is Nothing OrElse _accounts.Count <= 1 OrElse String.IsNullOrWhiteSpace(accountId) Then
+            Debug.WriteLine("Cannot remove the last account or invalid accountId.")
             Return
         End If
 
-        Dim accountToRemove = _accounts.FirstOrDefault(Function(a) a.Id = accountId)
+        Dim accountToRemove = _accounts.FirstOrDefault(Function(a) a IsNot Nothing AndAlso String.Equals(a.Id, accountId, StringComparison.Ordinal))
         If accountToRemove Is Nothing Then Return
         If Not Await accountToRemove.CloseWebViewAsync() Then
             Throw New IOException("WebView2 has not released the account; profile removal cancelled.")
@@ -1017,8 +1018,13 @@ Public Class AccountManager
         _accounts.Remove(accountToRemove)
         _isDirty = True
 
-        If _currentAccount IsNot Nothing AndAlso _currentAccount.Id = accountId Then
-            _currentAccount = _accounts.FirstOrDefault()
+        Dim currentAccountId = If(_currentAccount IsNot Nothing, _currentAccount.Id, Nothing)
+        If AccountLoadSafetyPolicy.ShouldReassignCurrentAccountOnRemoval(currentAccountId, accountId) Then
+            Dim fallbackId = AccountLoadSafetyPolicy.SelectFallbackActiveAccountId(
+                _accounts.Select(Function(a) If(a IsNot Nothing, (a.Id, a.IsActive), (DirectCast(Nothing, String), False))))
+            _currentAccount = If(fallbackId IsNot Nothing,
+                _accounts.FirstOrDefault(Function(a) a IsNot Nothing AndAlso String.Equals(a.Id, fallbackId, StringComparison.Ordinal)),
+                _accounts.FirstOrDefault(Function(a) a IsNot Nothing))
             If _currentAccount IsNot Nothing Then
                 _currentAccount.IsActive = True
             End If
@@ -1031,7 +1037,7 @@ Public Class AccountManager
         NotifyPropertyChanged(NameOf(ExcessAccountsCount))
 
         Try
-            ' Se il profilo WebView2 è ancora attivo, elimina il profilo nativo Chromium (TODO #103)
+            ' If the WebView2 profile is still active, delete the native Chromium profile (TODO #103).
             If accountToRemove.WebView?.CoreWebView2?.Profile IsNot Nothing Then
                 Try
                     accountToRemove.WebView.CoreWebView2.Profile.Delete()
@@ -1039,7 +1045,7 @@ Public Class AccountManager
                     Debug.WriteLine($"Profile.Delete warning: {exProfDel.Message}")
                 End Try
             End If
-            ' Invocazione esplicita IDisposable sul WebView e listener
+            ' Explicitly dispose WebView and attached listeners.
             accountToRemove.Dispose()
         Catch ex As Exception
             Debug.WriteLine($"Error disposing accountToRemove: {ex.Message}")
@@ -1107,16 +1113,33 @@ Public Class AccountManager
     End Function
 
     ''' <summary>
-    ''' Aggiorna il nome visualizzato di un account specificato.
+    ''' Updates the display name of the specified account after validating non-empty and unique constraints (TASK-0098).
+    ''' Returns True if the account name is valid (updated or unchanged), False if rejected or account not found.
     ''' </summary>
-    Public Async Function UpdateAccountNameAsync(accountId As String, newName As String) As Task
-        Dim account = _accounts.FirstOrDefault(Function(a) a.Id = accountId)
-        If account IsNot Nothing Then
-            account.Name = newName
-            _isDirty = True
-            Await SaveAccountsAsync()
-            NotifyPropertyChanged(NameOf(Accounts))
+    Public Async Function UpdateAccountNameAsync(accountId As String, newName As String) As Task(Of Boolean)
+        If _accounts Is Nothing OrElse String.IsNullOrWhiteSpace(accountId) Then Return False
+
+        Dim validation = AccountLoadSafetyPolicy.ValidateAccountNameChange(
+            accountId,
+            newName,
+            _accounts.Where(Function(a) a IsNot Nothing).Select(Function(a) (a.Id, a.Name)))
+        If Not validation.IsValid Then
+            Debug.WriteLine($"UpdateAccountNameAsync: rejected rename for '{accountId}' ({validation.Status}).")
+            Return False
         End If
+
+        Dim account = _accounts.FirstOrDefault(Function(a) a IsNot Nothing AndAlso String.Equals(a.Id, accountId, StringComparison.Ordinal))
+        If account Is Nothing Then Return False
+
+        If String.Equals(account.Name, validation.NormalizedName, StringComparison.Ordinal) Then
+            Return True
+        End If
+
+        account.Name = validation.NormalizedName
+        _isDirty = True
+        Await SaveAccountsAsync()
+        NotifyPropertyChanged(NameOf(Accounts))
+        Return True
     End Function
 
     ''' <summary>

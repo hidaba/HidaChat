@@ -204,4 +204,111 @@ Public Class AccountLoadSafetyPolicy
         Return True
     End Function
 
+    ''' <summary>
+    ''' Validates a proposed account name change, rejecting null/empty/whitespace names
+    ''' and names already assigned to another account (case-insensitive, trimmed) (TASK-0098).
+    ''' </summary>
+    Public Shared Function ValidateAccountNameChange(
+        accountId As String,
+        newName As String,
+        existingAccounts As IEnumerable(Of (Id As String, Name As String))
+    ) As AccountRenameValidationResult
+        If String.IsNullOrWhiteSpace(accountId) OrElse existingAccounts Is Nothing Then
+            Return New AccountRenameValidationResult With {
+                .Status = AccountRenameValidationStatus.InvalidAccount,
+                .NormalizedName = Nothing
+            }
+        End If
+
+        If String.IsNullOrWhiteSpace(newName) Then
+            Return New AccountRenameValidationResult With {
+                .Status = AccountRenameValidationStatus.EmptyOrWhitespace,
+                .NormalizedName = Nothing
+            }
+        End If
+
+        Dim trimmedName = newName.Trim()
+        Dim targetExists As Boolean = False
+
+        For Each entry In existingAccounts
+            If String.IsNullOrWhiteSpace(entry.Id) Then Continue For
+
+            If String.Equals(entry.Id, accountId, StringComparison.Ordinal) Then
+                targetExists = True
+                Continue For
+            End If
+
+            Dim otherName = If(entry.Name, String.Empty).Trim()
+            If Not String.IsNullOrEmpty(otherName) AndAlso
+               String.Equals(otherName, trimmedName, StringComparison.OrdinalIgnoreCase) Then
+                Return New AccountRenameValidationResult With {
+                    .Status = AccountRenameValidationStatus.DuplicateName,
+                    .NormalizedName = Nothing
+                }
+            End If
+        Next
+
+        If Not targetExists Then
+            Return New AccountRenameValidationResult With {
+                .Status = AccountRenameValidationStatus.InvalidAccount,
+                .NormalizedName = Nothing
+            }
+        End If
+
+        Return New AccountRenameValidationResult With {
+            .Status = AccountRenameValidationStatus.Valid,
+            .NormalizedName = trimmedName
+        }
+    End Function
+
+    ''' <summary>
+    ''' Safely determines whether the active account selection needs reassignment after an account is removed,
+    ''' without dereferencing a null current account or null Id (TASK-0098).
+    ''' </summary>
+    Public Shared Function ShouldReassignCurrentAccountOnRemoval(currentAccountId As String, removedAccountId As String) As Boolean
+        If String.IsNullOrWhiteSpace(currentAccountId) Then Return True
+        Return String.Equals(currentAccountId, removedAccountId, StringComparison.Ordinal)
+    End Function
+
+    ''' <summary>
+    ''' Selects the fallback active account ID from remaining accounts after removal,
+    ''' preferring an already-active entry or falling back to the first non-empty account ID (TASK-0098).
+    ''' </summary>
+    Public Shared Function SelectFallbackActiveAccountId(remainingAccounts As IEnumerable(Of (Id As String, IsActive As Boolean))) As String
+        If remainingAccounts Is Nothing Then Return Nothing
+
+        Dim firstValidId As String = Nothing
+        For Each entry In remainingAccounts
+            If String.IsNullOrWhiteSpace(entry.Id) Then Continue For
+            If firstValidId Is Nothing Then firstValidId = entry.Id
+            If entry.IsActive Then Return entry.Id
+        Next
+
+        Return firstValidId
+    End Function
+
+End Class
+
+''' <summary>
+''' Reason why a requested account rename was accepted or rejected (TASK-0098).
+''' </summary>
+Public Enum AccountRenameValidationStatus
+    Valid = 0
+    InvalidAccount = 1
+    EmptyOrWhitespace = 2
+    DuplicateName = 3
+End Enum
+
+''' <summary>
+''' Outcome of validating a proposed account rename operation (TASK-0098).
+''' </summary>
+Public Class AccountRenameValidationResult
+    Public Property Status As AccountRenameValidationStatus
+    Public Property NormalizedName As String
+
+    Public ReadOnly Property IsValid As Boolean
+        Get
+            Return Status = AccountRenameValidationStatus.Valid
+        End Get
+    End Property
 End Class

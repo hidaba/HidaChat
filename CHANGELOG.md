@@ -5,6 +5,16 @@
 
 ---
 
+## [1.6.11-beta] - 2026-12-18
+
+### Pre-release / Beta — Account Rename Validation & Null-Safe Account Removal
+- **Account Rename Validation & Null-Safety (`AccountLoadSafetyPolicy.vb`, `AccountManager.vb`, `SettingsWindow.xaml`, `SettingsWindow.xaml.vb`, `Constants.vb`, `Tests/SessionTests.vb` — TASK-0098)**:
+  - **Added** `AccountRenameValidationStatus`, `AccountRenameValidationResult`, `ValidateAccountNameChange`, `ShouldReassignCurrentAccountOnRemoval`, and `SelectFallbackActiveAccountId` in `AccountLoadSafetyPolicy.vb` to validate trimmed non-empty account names, reject case-insensitive duplicates across other accounts, and resolve fallback active selection safely without dereferencing null references.
+  - **Fixed** `AccountManager.UpdateAccountNameAsync` accepting empty/whitespace strings or duplicate names already used by other accounts, returning `Task(Of Boolean)` so invalid rename attempts are cleanly ignored without modifying `_accounts` or triggering redundant saves.
+  - **Fixed** `AccountManager.RemoveAccountAsync` and `SaveAccountsAsync` null-safety by guarding `_accounts`, `accountId`, `_currentAccount`, and `_settingsController`, preventing `NullReferenceException` when `_currentAccount` is uninitialized or in transition during removal.
+  - **Changed** the account name `ModernTextBox` binding in `SettingsWindow.xaml` to `Mode=OneWay` and updated `TxtAccountName_LostFocus` in `SettingsWindow.xaml.vb` so rejected or whitespace-padded edits revert automatically to the persisted valid account name.
+  - **Added** unit and acceptance tests (`TestAccountRenameAndRemovalSafety`) in `Tests/SessionTests.vb` covering empty/whitespace/null names, unknown account IDs, duplicate names, same-account case adjustments, null-safe removal checks, and fallback active account selection (1862 passing regression assertions).
+
 ## [1.6.10-beta] - 2026-12-16
 
 ### Pre-release / Beta — Safe Post-Shutdown Updater Handoff & Process.Start Failure Recovery

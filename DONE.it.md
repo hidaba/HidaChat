@@ -3,6 +3,17 @@
 [![Italiano](https://img.shields.io/badge/Lingua-Italiano-green.svg)](DONE.it.md)
 [![English](https://img.shields.io/badge/Language-English-blue.svg)](DONE.md)
 
+## 2026-12-18
+
+- [x] **TASK-0098** [Bassa] Mancanza di controlli di validità e null-safety in UpdateAccountNameAsync e RemoveAccountAsync
+  - Risultato:
+    - Aggiunti `AccountRenameValidationStatus`, `AccountRenameValidationResult`, `ValidateAccountNameChange`, `ShouldReassignCurrentAccountOnRemoval` e `SelectFallbackActiveAccountId` in `AccountLoadSafetyPolicy.vb` per imporre nomi account non vuoti (con trim), rifiuto case-insensitive dei nomi duplicati su altri account e logica null-safe di riassegnazione dell'account attivo.
+    - Aggiornato `AccountManager.UpdateAccountNameAsync` in `AccountManager.vb` per restituire `Task(Of Boolean)`, validare e normalizzare `newName` tramite `AccountLoadSafetyPolicy.ValidateAccountNameChange`, ignorare nomi vuoti, di soli spazi o duplicati senza modificare `_accounts` né salvare, ed evitare scritture superflue quando il nome normalizzato è invariato.
+    - Aggiornato `AccountManager.RemoveAccountAsync` in `AccountManager.vb` con controlli null-safe su `_accounts`, `accountId` e `_currentAccount` (usando `ShouldReassignCurrentAccountOnRemoval` e `SelectFallbackActiveAccountId` senza dereferenziare un `_currentAccount.Id` nullo) e aggiunto il controllo `_settingsController Is Nothing` in `SaveAccountsAsync`.
+    - Aggiornati `SettingsWindow.xaml` (binding del `ModernTextBox` del nome account impostato a `Mode=OneWay`) e `SettingsWindow.xaml.vb` (`TxtAccountName_LostFocus`) affinché modifiche non valide o duplicate non sovrascrivano prematuramente `AppAccounts.Name` e ripristinino automaticamente il testo al nome valido salvato.
+    - Aggiunto `TestAccountRenameAndRemovalSafety` in `Tests/SessionTests.vb` per verificare nomi vuoti/spazi/nulli, ID sconosciuti, duplicati esatti/case-insensitive/con spazi, variazioni di maiuscole/minuscole sullo stesso account, controlli null-safe nella rimozione e selezione di fallback dell'account attivo, oltre al test end-to-end su `AccountManager`.
+  - Verifica: Superati `dotnet build WhatsAppVB\HidaChat.vbproj --nologo` (0 avvisi, 0 errori), `Tests/HidaChat.SessionTests.vbproj` (1862 asserzioni di regressione superate), smoke test reale su `AccountManager` e verifiche statiche UI (`Test-UiLayouts.ps1`, `Find-HardcodedUiIssues.ps1`, `Test-UiDependencies.ps1`).
+
 ## 2026-12-16
 
 - [x] **TASK-0122** [Bassa] Gestione del fallimento di Process.Start dello script o updater dopo ForceExitForUpdate per evitare stato zombie orfano
