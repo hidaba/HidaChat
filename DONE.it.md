@@ -3,6 +3,16 @@
 [![Italiano](https://img.shields.io/badge/Lingua-Italiano-green.svg)](DONE.it.md)
 [![English](https://img.shields.io/badge/Language-English-blue.svg)](DONE.md)
 
+## 2026-12-19
+
+- [x] **TASK-0099** [Bassa] Messaggi MessageBox in UpdateChecker.vb hardcoded in italiano anziché multilingua (Localization.vb)
+  - Risultato:
+    - Aggiunti `UpdateDialogSeverity.Question`, `ResolveLocalizations`, `CreateDialogDecision`, `GetUpdateStageText`, `FormatDownloadProgressText`, `BuildUpdateCheckFailedDialog`, `BuildUpdateAlreadyInProgressDialog`, `BuildUpdateAvailablePromptDialog`, `BuildMissingChecksumDialog`, `BuildDownloadErrorDialog`, `BuildChecksumMismatchDialog`, `BuildInvalidSignatureDialog`, `BuildInstallErrorDialog` e `BuildRollbackSuccessDialog` in `UpdateCheckPolicy.vb`, in modo che ogni titolo, testo, severità ed etichetta di stato/avanzamento OTA venga risolto tramite `AppLocalizations.Get(...)` con fallback esclusivamente in inglese allineati a `EnStrings`.
+    - Aggiornato `UpdateChecker.vb` (`CheckForUpdatesAsync`, `PerformUpdateFromGitHubAsync`, `MapDialogImage`, `ShowPolicyDialog`, `ShowPolicyConfirmDialog`) per instradare tutte le chiamate a `ShowMessageBox`, `ShowMessageBoxConfirm`, avanzamento del download e stati di avanzamento tramite `UpdateCheckPolicy`, eliminando tutte le 8 stringhe di fallback italiane residue e risolvendo `TranslationCacheService.Instance.GetActiveLocalizations()` quando le impostazioni del chiamante non sono disponibili.
+    - Aggiornato `Application.xaml.vb` (`HandleApplyUpdateStartup`, `CopyUpdateFiles`) per instradare gli stati di avanzamento e le finestre di errore di rollback/installazione tramite `UpdateCheckPolicy` e usare messaggi di eccezione in inglese.
+    - Verificata la piena parità delle chiavi su tutte e 5 le lingue (`EnStrings`, `ItStrings`, `FrStrings`, `EsStrings`, `DeStrings` — 287 chiavi ciascuna) in `Localization.vb` e aggiunto `TestUpdateCheckerDialogLocalization` in `Tests/SessionTests.vb`.
+  - Verifica: Superati `dotnet build WhatsAppVB\HidaChat.vbproj --nologo` (0 avvisi, 0 errori) e `Tests/HidaChat.SessionTests.vbproj` (2085 asserzioni di regressione superate su tutte e 5 le lingue e sui fallback inglesi).
+
 ## 2026-12-18
 
 - [x] **TASK-0098** [Bassa] Mancanza di controlli di validità e null-safety in UpdateAccountNameAsync e RemoveAccountAsync

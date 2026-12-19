@@ -489,6 +489,7 @@ Module SessionTests
             TestInsufficientPermissionsMessage()
             TestUpdaterLaunchFailureHandling()
             TestAccountRenameAndRemovalSafety()
+            TestUpdateCheckerDialogLocalization()
         Finally
             NetworkProfileSync.ReleaseSessionLock("unit")
             Directory.Delete(testRoot, recursive:=True)
@@ -4399,5 +4400,126 @@ Module SessionTests
         }
         Check(AccountLoadSafetyPolicy.SelectFallbackActiveAccountId(remainingNoActive) = "acc_2",
               "SelectFallbackActiveAccountId falls back to first non-empty remaining account ID")
+    End Sub
+
+    Private Sub TestUpdateCheckerDialogLocalization()
+        ' TASK-0099: Verify all UpdateChecker dialogs and stage labels support all 5 languages and English fallbacks
+        Dim ver = "1.6.12-beta"
+        Dim errText = "Sample network timeout"
+        Dim computed = "aaaa1111"
+        Dim expected = "bbbb2222"
+
+        ' 1. Fallback (loc = Nothing) must strictly use English and never hardcoded Italian
+        Dim fbCheckFailed = UpdateCheckPolicy.BuildUpdateCheckFailedDialog(Nothing, errText)
+        Dim fbBusy = UpdateCheckPolicy.BuildUpdateAlreadyInProgressDialog(Nothing)
+        Dim fbPrompt = UpdateCheckPolicy.BuildUpdateAvailablePromptDialog(Nothing, "v" & ver)
+        Dim fbMissing = UpdateCheckPolicy.BuildMissingChecksumDialog(Nothing)
+        Dim fbDlErr = UpdateCheckPolicy.BuildDownloadErrorDialog(Nothing, errText)
+        Dim fbMismatch = UpdateCheckPolicy.BuildChecksumMismatchDialog(Nothing, computed, expected)
+        Dim fbSig = UpdateCheckPolicy.BuildInvalidSignatureDialog(Nothing)
+        Dim fbInstallErr = UpdateCheckPolicy.BuildInstallErrorDialog(Nothing, errText)
+        Dim fbRollback = UpdateCheckPolicy.BuildRollbackSuccessDialog(Nothing, errText)
+        Dim fbProgress = UpdateCheckPolicy.FormatDownloadProgressText(Nothing, "12.5", "50.0", "25")
+        Dim fbVerifying = UpdateCheckPolicy.GetUpdateStageText(Nothing, "update_stage_verifying", "Verifying SHA-256 integrity and digital signature...")
+        Dim fbExtracting = UpdateCheckPolicy.GetUpdateStageText(Nothing, "update_stage_extracting", "Extracting update files...")
+        Dim fbClosing = UpdateCheckPolicy.GetUpdateStageText(Nothing, "update_stage_closing", "Closing HidaChat and preparing file replacement...")
+
+        Check(fbCheckFailed.DialogTitle = "Update Check" AndAlso fbCheckFailed.DialogMessage.Contains(errText) AndAlso fbCheckFailed.DialogSeverity = UpdateDialogSeverity.Warning,
+              "Fallback update-check-failed dialog uses English and Warning severity")
+        Check(fbBusy.DialogTitle = "HidaChat Update" AndAlso fbBusy.DialogMessage.Contains("already in progress") AndAlso fbBusy.DialogSeverity = UpdateDialogSeverity.Information,
+              "Fallback already-in-progress dialog uses English and Information severity")
+        Check(fbPrompt.DialogTitle = "Update Available" AndAlso fbPrompt.DialogMessage.Contains($"v{ver}") AndAlso
+              Not fbPrompt.DialogMessage.Contains("vv") AndAlso fbPrompt.DialogSeverity = UpdateDialogSeverity.Question,
+              "Fallback update-available prompt uses English, avoids double 'v', and sets Question severity")
+        Check(fbMissing.DialogTitle = "Update Integrity Error" AndAlso fbMissing.DialogMessage.Contains("SHA-256") AndAlso fbMissing.DialogSeverity = UpdateDialogSeverity.ErrorAlert,
+              "Fallback missing-checksum dialog uses English and ErrorAlert severity")
+        Check(fbDlErr.DialogTitle = "Update Download Error" AndAlso fbDlErr.DialogMessage.Contains(errText) AndAlso fbDlErr.DialogSeverity = UpdateDialogSeverity.ErrorAlert,
+              "Fallback download-error dialog uses English and ErrorAlert severity")
+        Check(fbMismatch.DialogTitle = "Update Integrity Error" AndAlso fbMismatch.DialogMessage.Contains(computed) AndAlso fbMismatch.DialogMessage.Contains(expected),
+              "Fallback checksum-mismatch dialog uses English and interpolates hashes")
+        Check(fbSig.DialogTitle = "Update Integrity Error" AndAlso fbSig.DialogMessage.Contains("Digital signature verification failed"),
+              "Fallback invalid-signature dialog uses English")
+        Check(fbInstallErr.DialogTitle = "Update Error" AndAlso fbInstallErr.DialogMessage.Contains(errText) AndAlso fbInstallErr.DialogMessage.Contains("An error occurred"),
+              "Fallback install-error dialog uses English and interpolates error")
+        Check(fbRollback.DialogTitle = "Update Error" AndAlso fbRollback.DialogMessage.Contains(errText) AndAlso fbRollback.DialogMessage.Contains("restored successfully"),
+              "Fallback rollback-success dialog uses English and interpolates error")
+        Check(fbProgress = "Downloaded 12.5 MB of 50.0 MB (25%)",
+              "Fallback download progress string uses English")
+        Check(fbVerifying.StartsWith("Verifying", StringComparison.Ordinal) AndAlso
+              fbExtracting.StartsWith("Extracting", StringComparison.Ordinal) AndAlso
+              fbClosing.StartsWith("Closing", StringComparison.Ordinal),
+              "Fallback stage strings use English")
+
+        ' 2. ResolveLocalizations preserves explicit instance and falls back cleanly when Nothing
+        Dim frLoc = AppLocalizations.CreateForLanguage("fr")
+        Check(Object.ReferenceEquals(UpdateCheckPolicy.ResolveLocalizations(frLoc), frLoc),
+              "ResolveLocalizations preserves caller AppLocalizations instance")
+        Dim resolvedDefault = UpdateCheckPolicy.ResolveLocalizations(Nothing)
+        Check(resolvedDefault IsNot Nothing AndAlso Not String.IsNullOrWhiteSpace(resolvedDefault.Get("update_available_title")),
+              "ResolveLocalizations returns valid AppLocalizations when Nothing")
+
+        ' 3. Verify all 5 official dictionaries produce localized, non-key, placeholder-safe dialogs
+        Dim promptTitles As New HashSet(Of String)(StringComparer.Ordinal)
+        Dim downloadErrTitles As New HashSet(Of String)(StringComparer.Ordinal)
+        Dim progressLabels As New HashSet(Of String)(StringComparer.Ordinal)
+
+        For Each lang In {"en", "it", "fr", "es", "de"}
+            Dim locObj = AppLocalizations.CreateForLanguage(lang)
+
+            Dim dPrompt = UpdateCheckPolicy.BuildUpdateAvailablePromptDialog(locObj, ver)
+            Dim dDlErr = UpdateCheckPolicy.BuildDownloadErrorDialog(locObj, errText)
+            Dim dMissing = UpdateCheckPolicy.BuildMissingChecksumDialog(locObj)
+            Dim dMismatch = UpdateCheckPolicy.BuildChecksumMismatchDialog(locObj, computed, expected)
+            Dim dSig = UpdateCheckPolicy.BuildInvalidSignatureDialog(locObj)
+            Dim dInstall = UpdateCheckPolicy.BuildInstallErrorDialog(locObj, errText)
+            Dim dRollback = UpdateCheckPolicy.BuildRollbackSuccessDialog(locObj, errText)
+            Dim dBusy = UpdateCheckPolicy.BuildUpdateAlreadyInProgressDialog(locObj)
+            Dim dCheckFail = UpdateCheckPolicy.BuildUpdateCheckFailedDialog(locObj, errText)
+            Dim pText = UpdateCheckPolicy.FormatDownloadProgressText(locObj, "12.5", "50.0", "25")
+
+            For Each dlg In {dPrompt, dDlErr, dMissing, dMismatch, dSig, dInstall, dRollback, dBusy, dCheckFail}
+                Check(Not String.IsNullOrWhiteSpace(dlg.DialogTitle) AndAlso Not dlg.DialogTitle.StartsWith("update_", StringComparison.OrdinalIgnoreCase),
+                      $"Dialog title is localized (not raw key) in '{lang}': {dlg.DialogTitle}")
+                Check(Not String.IsNullOrWhiteSpace(dlg.DialogMessage) AndAlso Not dlg.DialogMessage.StartsWith("update_", StringComparison.OrdinalIgnoreCase),
+                      $"Dialog message is localized (not raw key) in '{lang}'")
+                Check(Not dlg.DialogMessage.Contains("{version}") AndAlso Not dlg.DialogMessage.Contains("{error}") AndAlso
+                      Not dlg.DialogMessage.Contains("{computed}") AndAlso Not dlg.DialogMessage.Contains("{expected}"),
+                      $"Dialog message has no unreplaced placeholders in '{lang}'")
+            Next
+
+            Check(dPrompt.DialogMessage.Contains($"v{ver}"), $"update_available_prompt interpolates version in '{lang}'")
+            Check(dDlErr.DialogMessage.Contains(errText), $"update_download_error interpolates error in '{lang}'")
+            Check(dMismatch.DialogMessage.Contains(computed) AndAlso dMismatch.DialogMessage.Contains(expected),
+                  $"update_checksum_mismatch interpolates hashes in '{lang}'")
+            Check(dInstall.DialogMessage.Contains(errText), $"update_install_error interpolates error in '{lang}'")
+            Check(dRollback.DialogMessage.Contains(errText), $"update_rollback_success interpolates error in '{lang}'")
+            Check(dCheckFail.DialogMessage.Contains(errText), $"update_check_failed interpolates error in '{lang}'")
+            Check(pText.Contains("12.5") AndAlso pText.Contains("50.0") AndAlso pText.Contains("25") AndAlso
+                  Not pText.Contains("{downloadedMb}") AndAlso Not pText.Contains("{totalMb}") AndAlso Not pText.Contains("{percent}"),
+                  $"update_stage_download_progress interpolates metrics in '{lang}'")
+
+            promptTitles.Add(dPrompt.DialogTitle)
+            downloadErrTitles.Add(dDlErr.DialogTitle)
+            progressLabels.Add(pText)
+
+            For Each stageKey In {"update_stage_verifying", "update_stage_extracting", "update_stage_closing", "update_stage_backup", "update_stage_copying", "update_stage_restarting", "update_stage_rollback"}
+                Dim stageVal = UpdateCheckPolicy.GetUpdateStageText(locObj, stageKey, stageKey)
+                Check(Not String.IsNullOrWhiteSpace(stageVal) AndAlso stageVal <> stageKey,
+                      $"Stage key '{stageKey}' localized in '{lang}'")
+            Next
+        Next
+
+        Check(promptTitles.Count = 5, "update_available_title has 5 distinct translations across en/it/fr/es/de")
+        Check(downloadErrTitles.Count = 5, "update_download_error_title has 5 distinct translations across en/it/fr/es/de")
+        Check(progressLabels.Count = 5, "update_stage_download_progress has 5 distinct translations across en/it/fr/es/de")
+
+        ' 4. Acceptance check: EN and FR dialogs differ cleanly from IT
+        Dim enDlg = UpdateCheckPolicy.BuildUpdateAvailablePromptDialog(AppLocalizations.CreateForLanguage("en"), ver)
+        Dim frDlg = UpdateCheckPolicy.BuildUpdateAvailablePromptDialog(frLoc, ver)
+        Dim itDlg = UpdateCheckPolicy.BuildUpdateAvailablePromptDialog(AppLocalizations.CreateForLanguage("it"), ver)
+        Check(enDlg.DialogTitle <> itDlg.DialogTitle AndAlso enDlg.DialogMessage <> itDlg.DialogMessage,
+              "English update prompt differs from Italian")
+        Check(frDlg.DialogTitle <> itDlg.DialogTitle AndAlso frDlg.DialogMessage <> itDlg.DialogMessage,
+              "French update prompt differs from Italian")
     End Sub
 End Module

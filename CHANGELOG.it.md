@@ -5,6 +5,15 @@
 
 ---
 
+## [1.6.12-beta] - 2026-12-19
+
+### Pre-release / Beta — Dialoghi OTA Multilingua e Fallback di Localizzazione Unificati
+- **Localizzazione Dialoghi e Fasi di Aggiornamento OTA (`UpdateCheckPolicy.vb`, `UpdateChecker.vb`, `Application.xaml.vb`, `Constants.vb`, `Tests/SessionTests.vb` — TASK-0099)**:
+  - **Aggiunto** `UpdateDialogSeverity.Question`, `ResolveLocalizations`, `GetUpdateStageText`, `FormatDownloadProgressText`, `BuildUpdateCheckFailedDialog`, `BuildUpdateAlreadyInProgressDialog`, `BuildUpdateAvailablePromptDialog`, `BuildMissingChecksumDialog`, `BuildDownloadErrorDialog`, `BuildChecksumMismatchDialog`, `BuildInvalidSignatureDialog`, `BuildInstallErrorDialog` e `BuildRollbackSuccessDialog` in `UpdateCheckPolicy.vb` per centralizzare la costruzione dei dialoghi OTA in tutte e 5 le lingue supportate (`en`, `it`, `fr`, `es`, `de`).
+  - **Corretto** il problema delle 8 stringhe di fallback italiane residue hardcoded in `UpdateChecker.vb` (richiesta e titolo di aggiornamento disponibile, testo di avanzamento download, errore download e titolo, fasi di verifica/estrazione/chiusura, dialogo firma non valida e errore installazione e titolo) nonché i fallback/eccezioni italiani in `Application.xaml.vb` (`HandleApplyUpdateStartup`, `CopyUpdateFiles`), allineando tutti i fallback non localizzati all'inglese `EnStrings`.
+  - **Migliorato** `UpdateChecker.vb` (`CheckForUpdatesAsync`, `PerformUpdateFromGitHubAsync`, `ShowPolicyDialog`, `ShowPolicyConfirmDialog`) per risolvere `TranslationCacheService.Instance.GetActiveLocalizations()` quando le impostazioni del chiamante non sono disponibili ed eliminare la duplicazione nelle chiamate a `ShowMessageBox`.
+  - **Aggiunto** test unitari e di accettazione multilingua (`TestUpdateCheckerDialogLocalization`) in `Tests/SessionTests.vb` per verificare i fallback inglesi, l'interpolazione dei segnaposto e le traduzioni distinte su tutte e 5 le lingue (`en`, `it`, `fr`, `es`, `de`) per tutti i dialoghi e gli stati OTA (2085 asserzioni di regressione superate).
+
 ## [1.6.11-beta] - 2026-12-18
 
 ### Pre-release / Beta — Validazione Rinomina Account e Rimozione Account Null-Safe

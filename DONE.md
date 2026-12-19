@@ -3,6 +3,16 @@
 [![English](https://img.shields.io/badge/Language-English-blue.svg)](DONE.md)
 [![Italiano](https://img.shields.io/badge/Lingua-Italiano-green.svg)](DONE.it.md)
 
+## 2026-12-19
+
+- [x] **TASK-0099** [Low] MessageBox dialogs in UpdateChecker.vb hardcoded in Italian instead of multilingual (Localization.vb)
+  - Result:
+    - Added `UpdateDialogSeverity.Question`, `ResolveLocalizations`, `CreateDialogDecision`, `GetUpdateStageText`, `FormatDownloadProgressText`, `BuildUpdateCheckFailedDialog`, `BuildUpdateAlreadyInProgressDialog`, `BuildUpdateAvailablePromptDialog`, `BuildMissingChecksumDialog`, `BuildDownloadErrorDialog`, `BuildChecksumMismatchDialog`, `BuildInvalidSignatureDialog`, `BuildInstallErrorDialog`, and `BuildRollbackSuccessDialog` in `UpdateCheckPolicy.vb` so every OTA dialog title, message, severity, and progress/stage label resolves through `AppLocalizations.Get(...)` with English-only fallbacks aligned to `EnStrings`.
+    - Updated `UpdateChecker.vb` (`CheckForUpdatesAsync`, `PerformUpdateFromGitHubAsync`, `MapDialogImage`, `ShowPolicyDialog`, `ShowPolicyConfirmDialog`) to route all `ShowMessageBox`, `ShowMessageBoxConfirm`, download progress, and stage status updates through `UpdateCheckPolicy`, eliminating all 8 remaining hardcoded Italian fallback strings and resolving `TranslationCacheService.Instance.GetActiveLocalizations()` whenever caller settings are unavailable.
+    - Updated `Application.xaml.vb` (`HandleApplyUpdateStartup`, `CopyUpdateFiles`) to route progress stage labels and rollback/install error dialogs through `UpdateCheckPolicy` and use English exception messages.
+    - Verified full 5-language key parity (`EnStrings`, `ItStrings`, `FrStrings`, `EsStrings`, `DeStrings` — 287 keys each) in `Localization.vb` and added `TestUpdateCheckerDialogLocalization` in `Tests/SessionTests.vb`.
+  - Verification: Passed `dotnet build WhatsAppVB\HidaChat.vbproj --nologo` (0 warnings, 0 errors) and `Tests/HidaChat.SessionTests.vbproj` (2085 passing regression assertions across all 5 languages and English fallbacks).
+
 ## 2026-12-18
 
 - [x] **TASK-0098** [Low] Missing validity checks and null-safety in UpdateAccountNameAsync and RemoveAccountAsync

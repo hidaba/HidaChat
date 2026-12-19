@@ -5,6 +5,15 @@
 
 ---
 
+## [1.6.12-beta] - 2026-12-19
+
+### Pre-release / Beta — Multilingual OTA Dialogs & Unified Localization Fallbacks
+- **OTA Update Dialogs & Stage Localization (`UpdateCheckPolicy.vb`, `UpdateChecker.vb`, `Application.xaml.vb`, `Constants.vb`, `Tests/SessionTests.vb` — TASK-0099)**:
+  - **Added** `UpdateDialogSeverity.Question`, `ResolveLocalizations`, `GetUpdateStageText`, `FormatDownloadProgressText`, `BuildUpdateCheckFailedDialog`, `BuildUpdateAlreadyInProgressDialog`, `BuildUpdateAvailablePromptDialog`, `BuildMissingChecksumDialog`, `BuildDownloadErrorDialog`, `BuildChecksumMismatchDialog`, `BuildInvalidSignatureDialog`, `BuildInstallErrorDialog`, and `BuildRollbackSuccessDialog` in `UpdateCheckPolicy.vb` to centralize OTA dialog construction across all 5 supported languages (`en`, `it`, `fr`, `es`, `de`).
+  - **Fixed** 8 remaining hardcoded Italian fallback strings in `UpdateChecker.vb` (update-available confirmation prompt and title, download progress text, download error dialog and title, verification/extraction/closing stage labels, invalid-signature dialog, and install error dialog and title) and Italian fallback/exception messages in `Application.xaml.vb` (`HandleApplyUpdateStartup`, `CopyUpdateFiles`), aligning all non-localized fallbacks to English `EnStrings`.
+  - **Improved** `UpdateChecker.vb` (`CheckForUpdatesAsync`, `PerformUpdateFromGitHubAsync`, `ShowPolicyDialog`, `ShowPolicyConfirmDialog`) to resolve `TranslationCacheService.Instance.GetActiveLocalizations()` when caller settings are unavailable and eliminate duplicated `ShowMessageBox` boilerplate.
+  - **Added** unit and multi-language acceptance tests (`TestUpdateCheckerDialogLocalization`) in `Tests/SessionTests.vb` verifying English fallbacks, placeholder interpolation, and distinct 5-language translations (`en`, `it`, `fr`, `es`, `de`) across all OTA dialogs and stage labels (2085 passing regression assertions).
+
 ## [1.6.11-beta] - 2026-12-18
 
 ### Pre-release / Beta — Account Rename Validation & Null-Safe Account Removal

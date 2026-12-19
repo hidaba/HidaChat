@@ -396,7 +396,7 @@ Class Application
             Dim applySessionLock As UpdateSessionLock = Nothing
             Try
                 ' 1. Wait for caller process and its descendants to exit (TASK-0118)
-                dialog.UpdateStatus(If(loc IsNot Nothing, loc.Get("update_stage_closing"), "Chiusura di HidaChat e preparazione sostituzione file..."))
+                dialog.UpdateStatus(UpdateCheckPolicy.GetUpdateStageText(loc, "update_stage_closing", "Closing HidaChat and preparing file replacement..."))
                 If callerPid > 0 Then
                     Try
                         Dim caller = Process.GetProcessById(callerPid)
@@ -469,7 +469,7 @@ Class Application
                 Thread.Sleep(500)
 
                 ' 2. Create safety backup of installation binaries before modifying files (TASK-0119)
-                dialog.UpdateStatus(If(loc IsNot Nothing, loc.Get("update_stage_backup"), "Creazione backup di sicurezza dei binari..."))
+                dialog.UpdateStatus(UpdateCheckPolicy.GetUpdateStageText(loc, "update_stage_backup", "Creating safety backup of installation binaries..."))
                 Try
                     UpdateBackupPolicy.CreateSafetyBackup(installDir, backupDir)
                     backupCreated = True
@@ -478,7 +478,7 @@ Class Application
                 End Try
 
                 ' 3. Copy updated files (strictly preserving the portable data/ directory)
-                dialog.UpdateStatus(If(loc IsNot Nothing, loc.Get("update_stage_copying"), "Applicazione aggiornamento e sostituzione file..."))
+                dialog.UpdateStatus(UpdateCheckPolicy.GetUpdateStageText(loc, "update_stage_copying", "Applying update and updating application files..."))
                 CopyUpdateFiles(sourceDir, installDir)
 
                 ' 4. Write version marker strictly after successful file copy (TASK-0091, TASK-0119)
@@ -506,7 +506,7 @@ Class Application
                 End Try
 
                 ' 5. Relaunch updated application and trigger background cleanup (TASK-0091)
-                dialog.UpdateStatus(If(loc IsNot Nothing, loc.Get("update_stage_restarting"), "Aggiornamento completato. Riavvio di HidaChat in corso..."))
+                dialog.UpdateStatus(UpdateCheckPolicy.GetUpdateStageText(loc, "update_stage_restarting", "Update completed. Restarting HidaChat..."))
                 Thread.Sleep(500)
 
                 Dim targetExe = Path.Combine(installDir, "HidaChat.exe")
@@ -531,7 +531,7 @@ Class Application
                 Dim rollbackSucceeded As Boolean = False
                 If backupCreated Then
                     dialog.Dispatcher.Invoke(Sub()
-                        dialog.UpdateStatus(If(loc IsNot Nothing, loc.Get("update_stage_rollback"), "Ripristino della versione precedente dal backup in corso..."))
+                        dialog.UpdateStatus(UpdateCheckPolicy.GetUpdateStageText(loc, "update_stage_rollback", "Restoring previous version from backup..."))
                     End Sub)
                     Try
                         UpdateBackupPolicy.RestoreFromSafetyBackup(backupDir, installDir)
@@ -569,19 +569,15 @@ Class Application
 
                 dialog.Dispatcher.Invoke(Sub()
                     dialog.SetIndeterminate(False)
-                    Dim alertTitle = If(loc IsNot Nothing, loc.Get("update_install_error_title"), "Errore Aggiornamento")
-                    Dim alertMsg As String
-                    If rollbackSucceeded Then
-                        Dim rollbackFmt = If(loc IsNot Nothing, loc.Get("update_rollback_success"), "Si è verificato un errore durante la sostituzione dei file. La versione precedente di HidaChat è stata ripristinata con successo:" & vbCrLf & vbCrLf & "{error}")
-                        alertMsg = rollbackFmt.Replace("{error}", errMsg)
-                    Else
-                        Dim defaultFmt = If(loc IsNot Nothing, loc.Get("update_install_error"), "Errore durante l'installazione dell'aggiornamento:" & vbCrLf & vbCrLf & "{error}")
-                        alertMsg = defaultFmt.Replace("{error}", errMsg)
-                    End If
+                    Dim errDialog = If(
+                        rollbackSucceeded,
+                        UpdateCheckPolicy.BuildRollbackSuccessDialog(loc, errMsg),
+                        UpdateCheckPolicy.BuildInstallErrorDialog(loc, errMsg)
+                    )
 
                     MessageBox.Show(
-                        alertMsg,
-                        alertTitle,
+                        errDialog.DialogMessage,
+                        errDialog.DialogTitle,
                         MessageBoxButton.OK,
                         MessageBoxImage.Error
                     )
@@ -617,7 +613,7 @@ Class Application
     ''' </summary>
     Private Shared Sub CopyUpdateFiles(sourceDir As String, installDir As String)
         If Not Directory.Exists(sourceDir) Then
-            Throw New DirectoryNotFoundException($"Directory sorgente '{sourceDir}' non trovata.")
+            Throw New DirectoryNotFoundException($"Source directory '{sourceDir}' not found.")
         End If
         If Not Directory.Exists(installDir) Then
             Directory.CreateDirectory(installDir)
@@ -682,7 +678,7 @@ Class Application
             Next
 
             If Not copied AndAlso lastEx IsNot Nothing Then
-                Throw New IOException($"Impossibile aggiornare '{relFile}': {lastEx.Message}", lastEx)
+                Throw New IOException($"Unable to update '{relFile}': {lastEx.Message}", lastEx)
             End If
         Next
     End Sub

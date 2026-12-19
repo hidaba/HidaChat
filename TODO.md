@@ -7,16 +7,6 @@
 
 ## OTA Updates & Lifecycle
 
-- [ ] **TASK-0099** [Low] MessageBox dialogs in UpdateChecker.vb hardcoded in Italian instead of multilingual (Localization.vb)
-  - **Files**: `UpdateChecker.vb`, `Localization.vb`
-  - **Problem / Need**: Several dialogs and warning/error messages in `UpdateChecker.vb` contained fixed Italian strings, ignoring user's chosen application language (EN, IT, FR, ES, DE).
-  - **Fix to Implement**:
-    - Review all calls to `ShowMessageBox` and `ShowMessageBoxConfirm` in `UpdateChecker.vb`.
-    - Add and synchronize corresponding translation keys across all 5 official dictionaries in `Localization.vb` (`EnStrings`, `ItStrings`, `FrStrings`, `EsStrings`, `DeStrings`).
-    - Use `loc.Get(...)` to retrieve localized titles and strings according to active language.
-  - **Acceptance Test**: Switch application language to English or French; verify all `UpdateChecker.vb` popups appear in selected language.
-  - **Priority**: P3 (Low severity) | **Impact**: Low | **Effort**: Low
-
 - [ ] **TASK-0120** [Low] Residual Directory.GetFiles and unused Directory.GetDirectories enumeration in tempDir
   - **File**: `UpdateChecker.vb`
   - **Related to**: TASK-0021

@@ -60,7 +60,7 @@ Public Class UpdateChecker
     End Sub
 
     ''' <summary>
-    ''' Mostra un MessageBox sincronizzandosi in modo sicuro con il Dispatcher UI.
+    ''' Displays a modal MessageBox safely marshaled onto the WPF UI Dispatcher.
     ''' </summary>
     Private Shared Sub ShowMessageBox(message As String, caption As String, button As MessageBoxButton, image As MessageBoxImage)
         If Application.Current IsNot Nothing AndAlso Application.Current.Dispatcher IsNot Nothing Then
@@ -75,7 +75,7 @@ Public Class UpdateChecker
     End Sub
 
     ''' <summary>
-    ''' Mostra una finestra di conferma MessageBox e ne restituisce il risultato sincronizzandosi con il Dispatcher UI.
+    ''' Displays a confirmation MessageBox safely marshaled onto the WPF UI Dispatcher and returns the user's choice.
     ''' </summary>
     Private Shared Function ShowMessageBoxConfirm(message As String, caption As String, button As MessageBoxButton, image As MessageBoxImage) As MessageBoxResult
         If Application.Current IsNot Nothing AndAlso Application.Current.Dispatcher IsNot Nothing Then
@@ -87,6 +87,30 @@ Public Class UpdateChecker
         Else
             Return MessageBox.Show(message, caption, button, image)
         End If
+    End Function
+
+    Private Shared Sub ShowPolicyDialog(decision As UpdateCheckDecision)
+        If decision Is Nothing OrElse Not decision.ShouldNotifyUser OrElse String.IsNullOrWhiteSpace(decision.DialogMessage) Then
+            Return
+        End If
+        ShowMessageBox(
+            decision.DialogMessage,
+            decision.DialogTitle,
+            MessageBoxButton.OK,
+            MapDialogImage(decision.DialogSeverity)
+        )
+    End Sub
+
+    Private Shared Function ShowPolicyConfirmDialog(decision As UpdateCheckDecision, Optional button As MessageBoxButton = MessageBoxButton.YesNo) As MessageBoxResult
+        If decision Is Nothing OrElse String.IsNullOrWhiteSpace(decision.DialogMessage) Then
+            Return MessageBoxResult.No
+        End If
+        Return ShowMessageBoxConfirm(
+            decision.DialogMessage,
+            decision.DialogTitle,
+            button,
+            MapDialogImage(decision.DialogSeverity)
+        )
     End Function
 
     ''' <summary>
@@ -118,6 +142,8 @@ Public Class UpdateChecker
                 Return MessageBoxImage.Warning
             Case UpdateDialogSeverity.ErrorAlert
                 Return MessageBoxImage.Error
+            Case UpdateDialogSeverity.Question
+                Return MessageBoxImage.Question
             Case Else
                 Return MessageBoxImage.None
         End Select
@@ -223,7 +249,7 @@ Public Class UpdateChecker
         If Not force AndAlso _checkState.HasChecked Then Return
 
         Dim installDir = Path.GetDirectoryName(Process.GetCurrentProcess().MainModule.FileName)
-        Dim loc = settings?.Localizations
+        Dim loc = UpdateCheckPolicy.ResolveLocalizations(settings?.Localizations)
         Dim checkUpdatesEnabled = If(settings IsNot Nothing, settings.CheckForUpdates, True)
         Dim useBeta = If(settings IsNot Nothing, settings.UseBetaChannel, False)
 
@@ -250,22 +276,11 @@ Public Class UpdateChecker
                 ScheduleDelayedStartupRetry(settings, accountManager)
             End If
 
-            If decision.ShouldNotifyUser AndAlso Not String.IsNullOrWhiteSpace(decision.DialogMessage) Then
-                ShowMessageBox(
-                    decision.DialogMessage,
-                    decision.DialogTitle,
-                    MessageBoxButton.OK,
-                    MapDialogImage(decision.DialogSeverity)
-                )
-            End If
+            ShowPolicyDialog(decision)
         Catch ex As Exception
             Log($"GitHub update check error: {ex.Message}")
             If force Then
-                Dim failMsg = If(loc IsNot Nothing,
-                    loc.Get("update_check_failed", New Dictionary(Of String, String) From {{"error", ex.Message}}),
-                    "Failed to check for updates:" & vbCrLf & vbCrLf & ex.Message)
-                Dim failTitle = If(loc IsNot Nothing, loc.Get("update_check_failed_title"), "Update Check")
-                ShowMessageBox(failMsg, failTitle, MessageBoxButton.OK, MessageBoxImage.Warning)
+                ShowPolicyDialog(UpdateCheckPolicy.BuildUpdateCheckFailedDialog(loc, ex.Message))
             End If
         End Try
     End Function
@@ -328,17 +343,11 @@ Public Class UpdateChecker
     ) As Task
         Dim latestVersion = releaseInfo.Version
         Dim downloadUrl = releaseInfo.DownloadUrl
-        Dim loc = settings?.Localizations
+        Dim loc = UpdateCheckPolicy.ResolveLocalizations(settings?.Localizations)
 
         ' Pre-check write permissions in the current installation directory
         If Not UpdateCheckPolicy.HasInstallDirectoryWritePermission(installDir) Then
-            Dim permDialog = UpdateCheckPolicy.BuildInsufficientPermissionsDialog(loc, latestVersion)
-            ShowMessageBox(
-                permDialog.DialogMessage,
-                permDialog.DialogTitle,
-                MessageBoxButton.OK,
-                MapDialogImage(permDialog.DialogSeverity)
-            )
+            ShowPolicyDialog(UpdateCheckPolicy.BuildInsufficientPermissionsDialog(loc, latestVersion))
             Return
         End If
 
@@ -347,27 +356,13 @@ Public Class UpdateChecker
         If Not InstallationUpdateLock.TryAcquire(installDir, installLock) Then
             Log($"Concurrent update prevented: another update is already active for installation '{installDir}'.")
             If isManualCheck Then
-                Dim busyMsg = If(loc IsNot Nothing,
-                    loc.Get("update_already_in_progress"),
-                    "An update is already in progress for this installation. Please wait for it to finish.")
-                Dim busyTitle = If(loc IsNot Nothing, loc.Get("update_dialog_title"), "HidaChat Update")
-                ShowMessageBox(busyMsg, busyTitle, MessageBoxButton.OK, MessageBoxImage.Information)
+                ShowPolicyDialog(UpdateCheckPolicy.BuildUpdateAlreadyInProgressDialog(loc))
             End If
             Return
         End If
 
         Using installLock
-            Dim promptMsg = If(loc IsNot Nothing,
-                loc.Get("update_available_prompt", New Dictionary(Of String, String) From {{"version", latestVersion}}),
-                $"È disponibile una nuova versione di HidaChat (v{latestVersion})!" & vbCrLf & vbCrLf &
-                "Desideri scaricare ed installare l'aggiornamento ora?")
-            Dim promptTitle = If(loc IsNot Nothing, loc.Get("update_available_title"), "Aggiornamento Disponibile")
-            Dim result = ShowMessageBoxConfirm(
-                promptMsg,
-                promptTitle,
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Question
-            )
+            Dim result = ShowPolicyConfirmDialog(UpdateCheckPolicy.BuildUpdateAvailablePromptDialog(loc, latestVersion))
 
             If result <> MessageBoxResult.Yes Then Return
 
@@ -414,17 +409,7 @@ Public Class UpdateChecker
                     Catch
                     End Try
                 End If
-                Dim missingChecksumMsg = If(loc IsNot Nothing,
-                    loc.Get("update_missing_checksum"),
-                    "Cannot verify update integrity." & vbCrLf & vbCrLf &
-                    "No valid SHA-256 cryptographic checksum was provided with this version on GitHub." & vbCrLf & vbCrLf &
-                    "The update has been aborted for security reasons.")
-                ShowMessageBox(
-                    missingChecksumMsg,
-                    If(loc IsNot Nothing, loc.Get("update_integrity_failed_title"), "Update Integrity Error"),
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Error
-                )
+                ShowPolicyDialog(UpdateCheckPolicy.BuildMissingChecksumDialog(loc))
                 Return
             End If
 
@@ -483,13 +468,12 @@ Public Class UpdateChecker
                         Dim progress = New Progress(Of UpdateDownloadPolicy.DownloadProgressReport)(Sub(report)
                             If dialog IsNot Nothing Then
                                 If Not report.IsIndeterminate Then
-                                    Dim info = If(loc IsNot Nothing,
-                                        loc.Get("update_stage_download_progress", New Dictionary(Of String, String) From {
-                                            {"downloadedMb", report.FormattedDownloadedMb},
-                                            {"totalMb", report.FormattedTotalMb},
-                                            {"percent", Math.Floor(report.Percentage).ToString()}
-                                        }),
-                                        $"Scaricati {report.FormattedDownloadedMb} MB di {report.FormattedTotalMb} MB ({Math.Floor(report.Percentage)}%)")
+                                    Dim info = UpdateCheckPolicy.FormatDownloadProgressText(
+                                        loc,
+                                        report.FormattedDownloadedMb,
+                                        report.FormattedTotalMb,
+                                        Math.Floor(report.Percentage).ToString()
+                                    )
                                     dialog.SetProgress(report.Percentage, progressText:=info)
                                 Else
                                     dialog.SetProgress(-1, progressText:=$"{report.FormattedDownloadedMb} MB")
@@ -508,22 +492,17 @@ Public Class UpdateChecker
                         End Try
                         dialog = Nothing
                     End If
-                    Dim dlErrMsg = If(loc IsNot Nothing,
-                        loc.Get("update_download_error", New Dictionary(Of String, String) From {{"error", ex.Message}}),
-                        "Download dell'aggiornamento non riuscito o timeout superato:" & vbCrLf & vbCrLf & ex.Message)
-                    ShowMessageBox(
-                        dlErrMsg,
-                        If(loc IsNot Nothing, loc.Get("update_download_error_title"), "Errore Download Aggiornamento"),
-                        MessageBoxButton.OK,
-                        MessageBoxImage.Error
-                    )
+                    ShowPolicyDialog(UpdateCheckPolicy.BuildDownloadErrorDialog(loc, ex.Message))
                     Return
                 End Try
 
                 ' 3. Verify cryptographic SHA-256 integrity directly from downloaded file
                 If dialog IsNot Nothing Then
                     dialog.SetIndeterminate(True)
-                    dialog.UpdateStatus(If(loc IsNot Nothing, loc.Get("update_stage_verifying"), "Verifica integritÃ  crittografica SHA-256 e firma..."), "")
+                    dialog.UpdateStatus(
+                        UpdateCheckPolicy.GetUpdateStageText(loc, "update_stage_verifying", "Verifying SHA-256 integrity and digital signature..."),
+                        ""
+                    )
                 End If
 
                 Dim integrityResult = Await UpdateIntegrityPolicy.VerifyFileSha256Async(tempZipPath, expectedHash)
@@ -540,32 +519,10 @@ Public Class UpdateChecker
                     End If
                     If integrityResult.Status = IntegrityCheckStatus.MissingChecksum Then
                         Log("Security fail-closed: expected SHA-256 checksum was missing during verification.")
-                        Dim missingChecksumMsg = If(loc IsNot Nothing,
-                            loc.Get("update_missing_checksum"),
-                            "Cannot verify update integrity." & vbCrLf & vbCrLf &
-                            "No valid SHA-256 cryptographic checksum was provided with this version on GitHub." & vbCrLf & vbCrLf &
-                            "The update has been aborted for security reasons.")
-                        ShowMessageBox(
-                            missingChecksumMsg,
-                            If(loc IsNot Nothing, loc.Get("update_integrity_failed_title"), "Update Integrity Error"),
-                            MessageBoxButton.OK,
-                            MessageBoxImage.Error
-                        )
+                        ShowPolicyDialog(UpdateCheckPolicy.BuildMissingChecksumDialog(loc))
                     Else
                         Log($"SHA-256 mismatch! Computed: {computedSha256}, Expected: {integrityResult.ExpectedHash}")
-                        Dim mismatchMsg = If(loc IsNot Nothing,
-                            loc.Get("update_checksum_mismatch", New Dictionary(Of String, String) From {{"computed", computedSha256}, {"expected", integrityResult.ExpectedHash}}),
-                            "Update integrity check failed!" & vbCrLf & vbCrLf &
-                            "The SHA-256 cryptographic hash of the downloaded update file does not match the expected hash:" & vbCrLf & vbCrLf &
-                            $"Computed: {computedSha256}" & vbCrLf &
-                            $"Expected: {integrityResult.ExpectedHash}" & vbCrLf & vbCrLf &
-                            "The update has been aborted to ensure system safety.")
-                        ShowMessageBox(
-                            mismatchMsg,
-                            If(loc IsNot Nothing, loc.Get("update_integrity_failed_title"), "Update Integrity Error"),
-                            MessageBoxButton.OK,
-                            MessageBoxImage.Error
-                        )
+                        ShowPolicyDialog(UpdateCheckPolicy.BuildChecksumMismatchDialog(loc, computedSha256, integrityResult.ExpectedHash))
                     End If
                     Return
                 Else
@@ -574,7 +531,10 @@ Public Class UpdateChecker
 
                 ' 4. Extract archive into the locked session directory
                 If dialog IsNot Nothing Then
-                    dialog.UpdateStatus(If(loc IsNot Nothing, loc.Get("update_stage_extracting"), "Estrazione dei file di aggiornamento..."), "")
+                    dialog.UpdateStatus(
+                        UpdateCheckPolicy.GetUpdateStageText(loc, "update_stage_extracting", "Extracting update files..."),
+                        ""
+                    )
                 End If
 
                 If Directory.Exists(tempDir) Then
@@ -606,16 +566,7 @@ Public Class UpdateChecker
                                 End Try
                                 dialog = Nothing
                             End If
-                            Dim sigErrMsg = If(loc IsNot Nothing,
-                                loc.Get("update_signature_invalid"),
-                                "Verifica della firma digitale fallita sull'eseguibile di aggiornamento." & vbCrLf & vbCrLf &
-                                "L'installazione Ã¨ stata interrotta per garantire la sicurezza del sistema.")
-                            ShowMessageBox(
-                                sigErrMsg,
-                                If(loc IsNot Nothing, loc.Get("update_integrity_failed_title"), "Errore IntegritÃ  Aggiornamento"),
-                                MessageBoxButton.OK,
-                                MessageBoxImage.Error
-                            )
+                            ShowPolicyDialog(UpdateCheckPolicy.BuildInvalidSignatureDialog(loc))
                             Return
                         End If
                     Else
@@ -625,7 +576,10 @@ Public Class UpdateChecker
 
                 ' 5. Hand off to compiled (.NET / WPF) updater process
                 If dialog IsNot Nothing Then
-                    dialog.UpdateStatus(If(loc IsNot Nothing, loc.Get("update_stage_closing"), "Chiusura di HidaChat e preparazione sostituzione file..."), "")
+                    dialog.UpdateStatus(
+                        UpdateCheckPolicy.GetUpdateStageText(loc, "update_stage_closing", "Closing HidaChat and preparing file replacement..."),
+                        ""
+                    )
                 End If
 
                 Dim updaterExe = Path.Combine(sourceDir, "HidaChat.exe")
@@ -767,16 +721,7 @@ Public Class UpdateChecker
                     End Try
                     dialog = Nothing
                 End If
-                Dim installErrMsg = If(loc IsNot Nothing,
-                    loc.Get("update_install_error", New Dictionary(Of String, String) From {{"error", ex.Message}}),
-                    "Errore durante l'installazione dell'aggiornamento: " & ex.Message)
-                Dim installErrTitle = If(loc IsNot Nothing, loc.Get("update_install_error_title"), "Errore Aggiornamento")
-                ShowMessageBox(
-                    installErrMsg,
-                    installErrTitle,
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Error
-                )
+                ShowPolicyDialog(UpdateCheckPolicy.BuildInstallErrorDialog(loc, ex.Message))
             Finally
                 If dialog IsNot Nothing Then
                     Try

@@ -80,6 +80,7 @@ Public Enum UpdateDialogSeverity
     Information = 1
     Warning = 2
     ErrorAlert = 3
+    Question = 4
 End Enum
 
 ''' <summary>
@@ -664,6 +665,199 @@ Public Module UpdateCheckPolicy
     End Function
 
     ''' <summary>
+    ''' Resolves a non-null <see cref="AppLocalizations"/> instance, falling back to the active
+    ''' <see cref="TranslationCacheService"/> UI dictionary when caller settings are unavailable.
+    ''' </summary>
+    Public Function ResolveLocalizations(loc As AppLocalizations) As AppLocalizations
+        If loc IsNot Nothing Then Return loc
+        Return TranslationCacheService.Instance.GetActiveLocalizations()
+    End Function
+
+    Private Function CreateDialogDecision(
+        loc As AppLocalizations,
+        titleKey As String,
+        fallbackTitle As String,
+        messageKey As String,
+        fallbackMessage As String,
+        severity As UpdateDialogSeverity,
+        Optional params As Dictionary(Of String, String) = Nothing
+    ) As UpdateCheckDecision
+        Return New UpdateCheckDecision With {
+            .ShouldNotifyUser = True,
+            .DialogTitle = GetLocText(loc, titleKey, fallbackTitle),
+            .DialogMessage = GetLocText(loc, messageKey, fallbackMessage, params),
+            .DialogSeverity = severity
+        }
+    End Function
+
+    ''' <summary>
+    ''' Returns a localized update stage label, falling back to <paramref name="englishFallback"/> when <paramref name="loc"/> is Nothing.
+    ''' </summary>
+    Public Function GetUpdateStageText(loc As AppLocalizations, stageKey As String, englishFallback As String) As String
+        Return GetLocText(loc, stageKey, englishFallback)
+    End Function
+
+    ''' <summary>
+    ''' Formats the localized download transfer progress label (downloaded MB, total MB, percentage).
+    ''' </summary>
+    Public Function FormatDownloadProgressText(loc As AppLocalizations, downloadedMb As String, totalMb As String, percent As String) As String
+        Return GetLocText(
+            loc,
+            "update_stage_download_progress",
+            "Downloaded {downloadedMb} MB of {totalMb} MB ({percent}%)",
+            New Dictionary(Of String, String) From {
+                {"downloadedMb", If(downloadedMb, "0.0")},
+                {"totalMb", If(totalMb, "0.0")},
+                {"percent", If(percent, "0")}
+            }
+        )
+    End Function
+
+    ''' <summary>
+    ''' Builds the localized warning dialog shown when a manual update check throws an unexpected exception (TASK-0099).
+    ''' </summary>
+    Public Function BuildUpdateCheckFailedDialog(loc As AppLocalizations, errorDetail As String) As UpdateCheckDecision
+        Dim cleanErr = If(String.IsNullOrWhiteSpace(errorDetail), "Unknown error", errorDetail.Trim())
+        Return CreateDialogDecision(
+            loc:=loc,
+            titleKey:="update_check_failed_title",
+            fallbackTitle:="Update Check",
+            messageKey:="update_check_failed",
+            fallbackMessage:="Failed to check for updates:" & vbCrLf & vbCrLf & "{error}",
+            severity:=UpdateDialogSeverity.Warning,
+            params:=New Dictionary(Of String, String) From {{"error", cleanErr}}
+        )
+    End Function
+
+    ''' <summary>
+    ''' Builds the localized informational dialog shown when an update is already running for this installation (TASK-0099).
+    ''' </summary>
+    Public Function BuildUpdateAlreadyInProgressDialog(loc As AppLocalizations) As UpdateCheckDecision
+        Return CreateDialogDecision(
+            loc:=loc,
+            titleKey:="update_dialog_title",
+            fallbackTitle:="HidaChat Update",
+            messageKey:="update_already_in_progress",
+            fallbackMessage:="An update is already in progress for this installation. Please wait for it to finish.",
+            severity:=UpdateDialogSeverity.Information
+        )
+    End Function
+
+    ''' <summary>
+    ''' Builds the localized confirmation prompt asking the user to download and install an available update (TASK-0099).
+    ''' </summary>
+    Public Function BuildUpdateAvailablePromptDialog(loc As AppLocalizations, availableVersion As String) As UpdateCheckDecision
+        Dim cleanVer = CleanVersionString(availableVersion)
+        Return CreateDialogDecision(
+            loc:=loc,
+            titleKey:="update_available_title",
+            fallbackTitle:="Update Available",
+            messageKey:="update_available_prompt",
+            fallbackMessage:="A new version of HidaChat (v{version}) is available!" & vbCrLf & vbCrLf & "Would you like to download and install the update now?",
+            severity:=UpdateDialogSeverity.Question,
+            params:=New Dictionary(Of String, String) From {{"version", cleanVer}}
+        )
+    End Function
+
+    ''' <summary>
+    ''' Builds the localized security error dialog shown when a release lacks a verifiable SHA-256 checksum (TASK-0099).
+    ''' </summary>
+    Public Function BuildMissingChecksumDialog(loc As AppLocalizations) As UpdateCheckDecision
+        Return CreateDialogDecision(
+            loc:=loc,
+            titleKey:="update_integrity_failed_title",
+            fallbackTitle:="Update Integrity Error",
+            messageKey:="update_missing_checksum",
+            fallbackMessage:="Cannot verify update integrity." & vbCrLf & vbCrLf & "No valid SHA-256 cryptographic checksum was provided with this version on GitHub." & vbCrLf & vbCrLf & "The update has been aborted for security reasons.",
+            severity:=UpdateDialogSeverity.ErrorAlert
+        )
+    End Function
+
+    ''' <summary>
+    ''' Builds the localized error dialog shown when downloading the update archive fails or times out (TASK-0099).
+    ''' </summary>
+    Public Function BuildDownloadErrorDialog(loc As AppLocalizations, errorDetail As String) As UpdateCheckDecision
+        Dim cleanErr = If(String.IsNullOrWhiteSpace(errorDetail), "Unknown error", errorDetail.Trim())
+        Return CreateDialogDecision(
+            loc:=loc,
+            titleKey:="update_download_error_title",
+            fallbackTitle:="Update Download Error",
+            messageKey:="update_download_error",
+            fallbackMessage:="Update download failed or timed out:" & vbCrLf & vbCrLf & "{error}",
+            severity:=UpdateDialogSeverity.ErrorAlert,
+            params:=New Dictionary(Of String, String) From {{"error", cleanErr}}
+        )
+    End Function
+
+    ''' <summary>
+    ''' Builds the localized security error dialog shown when the downloaded archive SHA-256 digest does not match (TASK-0099).
+    ''' </summary>
+    Public Function BuildChecksumMismatchDialog(loc As AppLocalizations, computedHash As String, expectedHash As String) As UpdateCheckDecision
+        Return CreateDialogDecision(
+            loc:=loc,
+            titleKey:="update_integrity_failed_title",
+            fallbackTitle:="Update Integrity Error",
+            messageKey:="update_checksum_mismatch",
+            fallbackMessage:="Update integrity check failed!" & vbCrLf & vbCrLf &
+                "The SHA-256 cryptographic hash of the downloaded update file does not match the expected hash:" & vbCrLf & vbCrLf &
+                "Computed: {computed}" & vbCrLf &
+                "Expected: {expected}" & vbCrLf & vbCrLf &
+                "The update has been aborted to ensure system safety.",
+            severity:=UpdateDialogSeverity.ErrorAlert,
+            params:=New Dictionary(Of String, String) From {
+                {"computed", If(computedHash, String.Empty)},
+                {"expected", If(expectedHash, String.Empty)}
+            }
+        )
+    End Function
+
+    ''' <summary>
+    ''' Builds the localized security error dialog shown when Authenticode signature validation fails (TASK-0099).
+    ''' </summary>
+    Public Function BuildInvalidSignatureDialog(loc As AppLocalizations) As UpdateCheckDecision
+        Return CreateDialogDecision(
+            loc:=loc,
+            titleKey:="update_integrity_failed_title",
+            fallbackTitle:="Update Integrity Error",
+            messageKey:="update_signature_invalid",
+            fallbackMessage:="Digital signature verification failed on the update executable." & vbCrLf & vbCrLf & "The update has been aborted for security reasons.",
+            severity:=UpdateDialogSeverity.ErrorAlert
+        )
+    End Function
+
+    ''' <summary>
+    ''' Builds the localized error dialog shown when installing an update fails (TASK-0099).
+    ''' </summary>
+    Public Function BuildInstallErrorDialog(loc As AppLocalizations, errorDetail As String) As UpdateCheckDecision
+        Dim cleanErr = If(String.IsNullOrWhiteSpace(errorDetail), "Unknown error", errorDetail.Trim())
+        Return CreateDialogDecision(
+            loc:=loc,
+            titleKey:="update_install_error_title",
+            fallbackTitle:="Update Error",
+            messageKey:="update_install_error",
+            fallbackMessage:="An error occurred while installing the update:" & vbCrLf & vbCrLf & "{error}",
+            severity:=UpdateDialogSeverity.ErrorAlert,
+            params:=New Dictionary(Of String, String) From {{"error", cleanErr}}
+        )
+    End Function
+
+    ''' <summary>
+    ''' Builds the localized error dialog shown when an update installation error triggers a successful backup rollback (TASK-0099).
+    ''' </summary>
+    Public Function BuildRollbackSuccessDialog(loc As AppLocalizations, errorDetail As String) As UpdateCheckDecision
+        Dim cleanErr = If(String.IsNullOrWhiteSpace(errorDetail), "Unknown error", errorDetail.Trim())
+        Return CreateDialogDecision(
+            loc:=loc,
+            titleKey:="update_install_error_title",
+            fallbackTitle:="Update Error",
+            messageKey:="update_rollback_success",
+            fallbackMessage:="An error occurred while applying the update. The previous version of HidaChat was restored successfully:" & vbCrLf & vbCrLf & "{error}",
+            severity:=UpdateDialogSeverity.ErrorAlert,
+            params:=New Dictionary(Of String, String) From {{"error", cleanErr}}
+        )
+    End Function
+
+    ''' <summary>
     ''' Verifies whether the current process has write permissions in the specified installation directory.
     ''' </summary>
     Public Function HasInstallDirectoryWritePermission(installDir As String) As Boolean
@@ -698,20 +892,15 @@ Public Module UpdateCheckPolicy
             "Avoid protected system paths such as C:\Program Files / C:\Programmi." & vbCrLf & vbCrLf &
             "Available version: v{version}"
 
-        Dim title = GetLocText(loc, "update_insufficient_permissions_title", "Insufficient Permissions")
-        Dim message = GetLocText(
-            loc,
-            "update_insufficient_permissions",
-            fallbackMessage,
-            New Dictionary(Of String, String) From {{"version", cleanVer}}
+        Return CreateDialogDecision(
+            loc:=loc,
+            titleKey:="update_insufficient_permissions_title",
+            fallbackTitle:="Insufficient Permissions",
+            messageKey:="update_insufficient_permissions",
+            fallbackMessage:=fallbackMessage,
+            severity:=UpdateDialogSeverity.Warning,
+            params:=New Dictionary(Of String, String) From {{"version", cleanVer}}
         )
-
-        Return New UpdateCheckDecision With {
-            .ShouldNotifyUser = True,
-            .DialogTitle = title,
-            .DialogMessage = message,
-            .DialogSeverity = UpdateDialogSeverity.Warning
-        }
     End Function
 
     ''' <summary>
@@ -726,20 +915,15 @@ Public Module UpdateCheckPolicy
             "HidaChat has already closed active sessions to prepare for the update and must close now." & vbCrLf & vbCrLf &
             "Would you like to restart HidaChat now?"
 
-        Dim title = GetLocText(loc, "update_launcher_failed_title", "Updater Launch Failed")
-        Dim message = GetLocText(
-            loc,
-            "update_launcher_failed_prompt",
-            fallbackMessage,
-            New Dictionary(Of String, String) From {{"error", cleanErr}}
+        Return CreateDialogDecision(
+            loc:=loc,
+            titleKey:="update_launcher_failed_title",
+            fallbackTitle:="Updater Launch Failed",
+            messageKey:="update_launcher_failed_prompt",
+            fallbackMessage:=fallbackMessage,
+            severity:=UpdateDialogSeverity.ErrorAlert,
+            params:=New Dictionary(Of String, String) From {{"error", cleanErr}}
         )
-
-        Return New UpdateCheckDecision With {
-            .ShouldNotifyUser = True,
-            .DialogTitle = title,
-            .DialogMessage = message,
-            .DialogSeverity = UpdateDialogSeverity.ErrorAlert
-        }
     End Function
 
     ''' <summary>
@@ -753,20 +937,15 @@ Public Module UpdateCheckPolicy
             "{error}" & vbCrLf & vbCrLf &
             "Please start HidaChat manually."
 
-        Dim title = GetLocText(loc, "update_launcher_failed_title", "Updater Launch Failed")
-        Dim message = GetLocText(
-            loc,
-            "update_restart_failed",
-            fallbackMessage,
-            New Dictionary(Of String, String) From {{"error", cleanErr}}
+        Return CreateDialogDecision(
+            loc:=loc,
+            titleKey:="update_launcher_failed_title",
+            fallbackTitle:="Updater Launch Failed",
+            messageKey:="update_restart_failed",
+            fallbackMessage:=fallbackMessage,
+            severity:=UpdateDialogSeverity.ErrorAlert,
+            params:=New Dictionary(Of String, String) From {{"error", cleanErr}}
         )
-
-        Return New UpdateCheckDecision With {
-            .ShouldNotifyUser = True,
-            .DialogTitle = title,
-            .DialogMessage = message,
-            .DialogSeverity = UpdateDialogSeverity.ErrorAlert
-        }
     End Function
 
     Private Function DefaultStartProcess(psi As ProcessStartInfo) As Boolean
@@ -1031,13 +1210,10 @@ Public Module UpdateCheckPolicy
                 .ShouldNotifyUser = force
             }
             If force Then
-                busyDecision.DialogTitle = GetLocText(loc, "update_dialog_title", "HidaChat Update")
-                busyDecision.DialogMessage = GetLocText(
-                    loc,
-                    "update_already_in_progress",
-                    "An update is already in progress for this installation. Please wait for it to finish."
-                )
-                busyDecision.DialogSeverity = UpdateDialogSeverity.Information
+                Dim busyDialog = BuildUpdateAlreadyInProgressDialog(loc)
+                busyDecision.DialogTitle = busyDialog.DialogTitle
+                busyDecision.DialogMessage = busyDialog.DialogMessage
+                busyDecision.DialogSeverity = busyDialog.DialogSeverity
             End If
             Return busyDecision
         End If
