@@ -880,6 +880,37 @@ Public Module UpdateCheckPolicy
     End Function
 
     ''' <summary>
+    ''' Resolves the extracted updater executable in <paramref name="tempDir"/> by checking the root
+    ''' directory directly first and falling back to single-level lazy subdirectory enumeration (TASK-0120).
+    ''' Returns <c>Nothing</c> when the executable is not present at root or one level deep.
+    ''' </summary>
+    Public Function ResolveExtractedUpdaterExecutable(
+        tempDir As String,
+        Optional exeFileName As String = "HidaChat.exe"
+    ) As String
+        If String.IsNullOrWhiteSpace(tempDir) OrElse String.IsNullOrWhiteSpace(exeFileName) Then
+            Return Nothing
+        End If
+        If Not Directory.Exists(tempDir) Then
+            Return Nothing
+        End If
+
+        Dim directExe = Path.Combine(tempDir, exeFileName)
+        If File.Exists(directExe) Then
+            Return directExe
+        End If
+
+        For Each subDir In Directory.EnumerateDirectories(tempDir)
+            Dim candidateExe = Path.Combine(subDir, exeFileName)
+            If File.Exists(candidateExe) Then
+                Return candidateExe
+            End If
+        Next
+
+        Return Nothing
+    End Function
+
+    ''' <summary>
     ''' Builds the localized warning dialog payload shown when the application lacks write permissions
     ''' in its portable installation directory (TASK-0121).
     ''' </summary>

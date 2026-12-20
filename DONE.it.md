@@ -3,6 +3,15 @@
 [![Italiano](https://img.shields.io/badge/Lingua-Italiano-green.svg)](DONE.it.md)
 [![English](https://img.shields.io/badge/Language-English-blue.svg)](DONE.md)
 
+## 2026-12-20
+
+- [x] **TASK-0120** [Bassa] Chiamata residua Directory.GetFiles ed enumerazione Directory.GetDirectories non utilizzata in tempDir
+  - Risultato:
+    - Aggiunto `ResolveExtractedUpdaterExecutable` in `UpdateCheckPolicy.vb` per risolvere `HidaChat.exe` in `tempDir` tramite controllo diretto nella radice (`File.Exists(Path.Combine(tempDir, exeFileName))`) e fallback lazy a singolo livello con `Directory.EnumerateDirectories(tempDir)`, evitando scansioni ricorsive `AllDirectories` e allocazioni di array.
+    - Aggiornato `UpdateChecker.vb` (`PerformUpdateFromGitHubAsync`) per invocare `UpdateCheckPolicy.ResolveExtractedUpdaterExecutable(tempDir, "HidaChat.exe")`, eliminando la chiamata residua `Directory.GetFiles(tempDir, "HidaChat.exe", SearchOption.AllDirectories)` e confermando l'assenza di `Directory.GetDirectories` e variabili `subDirs` inutilizzate.
+    - Aggiunto `TestExtractedUpdaterExecutableResolution` in `Tests/SessionTests.vb` per verificare input nulli/vuoti, directory inesistenti, priorità dell'eseguibile nella radice rispetto alle sottocartelle, risoluzione in sottocartella a singolo livello, esclusione della ricorsione a 2 livelli e verifica sorgente su `UpdateChecker.vb`.
+  - Verifica: Superati `dotnet build WhatsAppVB\HidaChat.vbproj --nologo` (0 avvisi, 0 errori) e `Tests/HidaChat.SessionTests.vbproj` (2094 asserzioni di regressione superate).
+
 ## 2026-12-19
 
 - [x] **TASK-0099** [Bassa] Messaggi MessageBox in UpdateChecker.vb hardcoded in italiano anziché multilingua (Localization.vb)

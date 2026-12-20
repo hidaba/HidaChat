@@ -5,6 +5,14 @@
 
 ---
 
+## [1.6.13-beta] - 2026-12-20
+
+### Pre-release / Beta — Optimized OTA Extracted Executable Resolution
+- **OTA Update Extraction Cleanup (`UpdateCheckPolicy.vb`, `UpdateChecker.vb`, `Constants.vb`, `Tests/SessionTests.vb` — TASK-0120)**:
+  - **Added** `ResolveExtractedUpdaterExecutable` in `UpdateCheckPolicy.vb` to locate `HidaChat.exe` inside `tempDir` using direct child checking (`File.Exists`) first and single-level lazy `Directory.EnumerateDirectories(tempDir)` fallback.
+  - **Improved** `UpdateChecker.vb` (`PerformUpdateFromGitHubAsync`) to use `UpdateCheckPolicy.ResolveExtractedUpdaterExecutable`, removing the residual recursive `Directory.GetFiles(tempDir, "HidaChat.exe", SearchOption.AllDirectories)` enumeration while confirming no `Directory.GetDirectories` or unused `subDirs` references remain.
+  - **Added** unit and source-verification tests (`TestExtractedUpdaterExecutableResolution`) in `Tests/SessionTests.vb` covering direct child priority, single-level subfolder resolution, deep-nesting exclusion, and `UpdateChecker.vb` directory-enumeration cleanliness (2094 passing regression assertions).
+
 ## [1.6.12-beta] - 2026-12-19
 
 ### Pre-release / Beta — Multilingual OTA Dialogs & Unified Localization Fallbacks

@@ -490,6 +490,7 @@ Module SessionTests
             TestUpdaterLaunchFailureHandling()
             TestAccountRenameAndRemovalSafety()
             TestUpdateCheckerDialogLocalization()
+            TestExtractedUpdaterExecutableResolution()
         Finally
             NetworkProfileSync.ReleaseSessionLock("unit")
             Directory.Delete(testRoot, recursive:=True)
@@ -4521,5 +4522,66 @@ Module SessionTests
               "English update prompt differs from Italian")
         Check(frDlg.DialogTitle <> itDlg.DialogTitle AndAlso frDlg.DialogMessage <> itDlg.DialogMessage,
               "French update prompt differs from Italian")
+    End Sub
+
+    Private Sub TestExtractedUpdaterExecutableResolution()
+        ' TASK-0120: Verify direct child and single-level updater executable resolution without recursive GetFiles
+        Check(UpdateCheckPolicy.ResolveExtractedUpdaterExecutable(Nothing) Is Nothing,
+              "ResolveExtractedUpdaterExecutable returns Nothing for null tempDir")
+        Check(UpdateCheckPolicy.ResolveExtractedUpdaterExecutable("   ") Is Nothing,
+              "ResolveExtractedUpdaterExecutable returns Nothing for whitespace tempDir")
+
+        Dim sandboxRoot = Path.Combine(Path.GetTempPath(), $"HidaChat_Task0120_Test_{Guid.NewGuid():N}")
+        Try
+            Check(UpdateCheckPolicy.ResolveExtractedUpdaterExecutable(sandboxRoot) Is Nothing,
+                  "ResolveExtractedUpdaterExecutable returns Nothing when tempDir does not exist")
+
+            ' 1. Empty directory returns Nothing
+            Dim emptyDir = Path.Combine(sandboxRoot, "empty")
+            Directory.CreateDirectory(emptyDir)
+            Check(UpdateCheckPolicy.ResolveExtractedUpdaterExecutable(emptyDir) Is Nothing,
+                  "ResolveExtractedUpdaterExecutable returns Nothing for empty tempDir")
+            Check(UpdateCheckPolicy.ResolveExtractedUpdaterExecutable(emptyDir, "  ") Is Nothing,
+                  "ResolveExtractedUpdaterExecutable returns Nothing for whitespace exeFileName")
+
+            ' 2. Direct child executable in tempDir takes priority over any nested subfolder copy
+            Dim rootLayoutDir = Path.Combine(sandboxRoot, "root_layout")
+            Dim rootExe = WriteFile(rootLayoutDir, "HidaChat.exe", "root-exe")
+            WriteFile(Path.Combine(rootLayoutDir, "nested"), "HidaChat.exe", "nested-exe")
+            WriteFile(Path.Combine(rootLayoutDir, "runtimes", "win-x64"), "native.dll", "dll")
+            Dim resolvedRoot = UpdateCheckPolicy.ResolveExtractedUpdaterExecutable(rootLayoutDir)
+            Check(String.Equals(resolvedRoot, rootExe, StringComparison.OrdinalIgnoreCase),
+                  "ResolveExtractedUpdaterExecutable resolves direct child HidaChat.exe first")
+
+            ' 3. Single-level nested folder (e.g. ZIP with top-level release wrapper directory)
+            Dim singleNestedDir = Path.Combine(sandboxRoot, "single_nested")
+            Directory.CreateDirectory(Path.Combine(singleNestedDir, "images"))
+            Directory.CreateDirectory(Path.Combine(singleNestedDir, "runtimes"))
+            Dim wrappedExe = WriteFile(Path.Combine(singleNestedDir, "HidaChat-v1.6.13-beta"), "HidaChat.exe", "wrapped-exe")
+            Dim resolvedSingle = UpdateCheckPolicy.ResolveExtractedUpdaterExecutable(singleNestedDir)
+            Check(String.Equals(resolvedSingle, wrappedExe, StringComparison.OrdinalIgnoreCase),
+                  "ResolveExtractedUpdaterExecutable resolves single-level subfolder HidaChat.exe")
+
+            ' 4. Deeply nested executable (2+ levels) is ignored by single-level resolution
+            Dim deepNestedDir = Path.Combine(sandboxRoot, "deep_nested")
+            WriteFile(Path.Combine(deepNestedDir, "level1", "level2"), "HidaChat.exe", "deep-exe")
+            Check(UpdateCheckPolicy.ResolveExtractedUpdaterExecutable(deepNestedDir) Is Nothing,
+                  "ResolveExtractedUpdaterExecutable does not recurse beyond single-level subdirectories")
+
+            ' 5. Source verification: UpdateChecker.vb has no Directory.GetFiles / Directory.GetDirectories / subDirs
+            Dim updateCheckerPath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "UpdateChecker.vb"))
+            If File.Exists(updateCheckerPath) Then
+                Dim src = File.ReadAllText(updateCheckerPath)
+                Check(Not src.Contains("Directory.GetFiles", StringComparison.Ordinal) AndAlso
+                      Not src.Contains("Directory.GetDirectories", StringComparison.Ordinal) AndAlso
+                      Not src.Contains("subDirs", StringComparison.Ordinal),
+                      "UpdateChecker.vb contains no Directory.GetFiles, Directory.GetDirectories, or subDirs references")
+            End If
+        Finally
+            Try
+                If Directory.Exists(sandboxRoot) Then Directory.Delete(sandboxRoot, recursive:=True)
+            Catch
+            End Try
+        End Try
     End Sub
 End Module

@@ -547,14 +547,14 @@ Public Class UpdateChecker
                 Directory.CreateDirectory(tempDir)
                 ZipFile.ExtractToDirectory(tempZipPath, tempDir, True)
 
-                ' Resolve optional nested subfolder extracted from the ZIP archive
+                ' Resolve updater executable via direct check or single-level subdirectory resolution (TASK-0120)
                 Dim sourceDir = tempDir
-                Dim exeInTemp = Directory.GetFiles(tempDir, "HidaChat.exe", SearchOption.AllDirectories)
-                If exeInTemp.Length > 0 Then
-                    sourceDir = Path.GetDirectoryName(exeInTemp(0))
+                Dim resolvedExe = UpdateCheckPolicy.ResolveExtractedUpdaterExecutable(tempDir, "HidaChat.exe")
+                If Not String.IsNullOrEmpty(resolvedExe) Then
+                    sourceDir = Path.GetDirectoryName(resolvedExe)
 
                     ' 4b. Verify Authenticode digital signature when present on the executable
-                    Dim auth = VerifyAuthenticodeSignature(exeInTemp(0))
+                    Dim auth = VerifyAuthenticodeSignature(resolvedExe)
                     If auth.HasSignature Then
                         Log($"Authenticode signature detected: Valid={auth.IsValid}, Signer={auth.SignerName}")
                         If Not auth.IsValid Then
@@ -582,7 +582,7 @@ Public Class UpdateChecker
                     )
                 End If
 
-                Dim updaterExe = Path.Combine(sourceDir, "HidaChat.exe")
+                Dim updaterExe = If(Not String.IsNullOrEmpty(resolvedExe), resolvedExe, Path.Combine(sourceDir, "HidaChat.exe"))
                 If Not File.Exists(updaterExe) Then
                     Throw New FileNotFoundException("HidaChat.exe not found in extracted update directory.", updaterExe)
                 End If

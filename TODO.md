@@ -5,19 +5,6 @@
 
 ---
 
-## OTA Updates & Lifecycle
-
-- [ ] **TASK-0120** [Low] Residual Directory.GetFiles and unused Directory.GetDirectories enumeration in tempDir
-  - **File**: `UpdateChecker.vb`
-  - **Related to**: TASK-0021
-  - **Problem / Need**:
-    - Task #21 was declared completed (`[x] TASK-0021`), but `Directory.GetFiles(tempDir, "HidaChat.exe", SearchOption.AllDirectories)` remains in the codebase, along with `Directory.GetDirectories(tempDir)` assigned to `subDirs` and never used.
-    - Redundant directory enumeration remains in code contrary to the completed task description.
-  - **Fix to Implement**:
-    - Clean up redundant `GetDirectories` assignments and optimize search for `HidaChat.exe` in `tempDir` to direct child checking or single-level resolution.
-  - **Acceptance Test**: Verify `UpdateChecker.vb` has no unused directory enumeration variables and compiles cleanly.
-  - **Priority**: P3 (Low severity) | **Impact**: Low | **Effort**: Low
-
 ## UI, UX & Visual Polish
 
 - [ ] **TASK-0046** [High] Privacy Mode / Anti-Snooping (Blur Mode / Screen Share Shield)

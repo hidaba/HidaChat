@@ -5,19 +5,6 @@
 
 ---
 
-## Aggiornamenti OTA e Ciclo di Vita
-
-- [ ] **TASK-0120** [Bassa] Chiamata residua Directory.GetFiles ed enumerazione Directory.GetDirectories non utilizzata in tempDir
-  - **File**: `UpdateChecker.vb`
-  - **Correlato a**: TASK-0021
-  - **Problema / Esigenza**:
-    - Nonostante l'attività #21 sia contrassegnata come completata (`[x] TASK-0021`), nel codice sorgente è ancora presente `Directory.GetFiles(tempDir, "HidaChat.exe", SearchOption.AllDirectories)` insieme a `Directory.GetDirectories(tempDir)` assegnato a `subDirs` e mai utilizzato.
-    - Questa enumerazione ridondante di directory è presente nel codice contrariamente a quanto documentato.
-  - **Fix da implementare**:
-    - Rimuovere l'assegnazione non utilizzata a `subDirs` ed ottimizzare la ricerca di `HidaChat.exe` in `tempDir` tramite verifica a singolo livello o risoluzione diretta del percorso.
-  - **Test di accettazione**: Verificare che in `UpdateChecker.vb` non vi siano enumerazioni di directory inutilizzate e che il progetto compili senza avvisi.
-  - **Priorità**: P3 (Gravità bassa) | **Impatto**: Basso | **Sforzo**: Basso
-
 ## UI, UX e Rifiniture Visive
 
 - [ ] **TASK-0046** [Alta] Modalità Privacy / Anti-Sbircio (Blur Mode / Screen Share Shield)

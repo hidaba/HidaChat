@@ -5,6 +5,14 @@
 
 ---
 
+## [1.6.13-beta] - 2026-12-20
+
+### Pre-release / Beta — Risoluzione Ottimizzata dell'Eseguibile Estratto OTA
+- **Pulizia Enumerazione Estrazione Aggiornamenti OTA (`UpdateCheckPolicy.vb`, `UpdateChecker.vb`, `Constants.vb`, `Tests/SessionTests.vb` — TASK-0120)**:
+  - **Aggiunto** `ResolveExtractedUpdaterExecutable` in `UpdateCheckPolicy.vb` per individuare `HidaChat.exe` in `tempDir` verificando prima direttamente il file nella radice (`File.Exists`) e utilizzando in fallback l'enumerazione lazy a singolo livello `Directory.EnumerateDirectories(tempDir)`.
+  - **Migliorato** `UpdateChecker.vb` (`PerformUpdateFromGitHubAsync`) delegando a `UpdateCheckPolicy.ResolveExtractedUpdaterExecutable`, rimuovendo la chiamata ricorsiva residua `Directory.GetFiles(tempDir, "HidaChat.exe", SearchOption.AllDirectories)` e confermando l'assenza di `Directory.GetDirectories` e variabili `subDirs` inutilizzate.
+  - **Aggiunto** test unitari e di verifica sorgente (`TestExtractedUpdaterExecutableResolution`) in `Tests/SessionTests.vb` su priorità del file in radice, risoluzione in sottocartella a singolo livello, esclusione di annidamenti profondi e assenza di enumerazioni ridondanti in `UpdateChecker.vb` (2094 asserzioni di regressione superate).
+
 ## [1.6.12-beta] - 2026-12-19
 
 ### Pre-release / Beta — Dialoghi OTA Multilingua e Fallback di Localizzazione Unificati
