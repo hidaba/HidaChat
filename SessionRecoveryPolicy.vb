@@ -65,12 +65,55 @@ Friend NotInheritable Class SessionRecoveryPolicy
     End Function
 
     ''' <summary>
-    ''' Returns True if the platform can safely roam a single binary Chromium profile across different Windows PCs/users.
-    ''' WhatsApp Web returns False because Chromium DPAPI cookies are machine/user-bound and WhatsApp Signal ratchet keys
-    ''' diverge when roamed across PCs (WhatsApp natively supports multiple independent linked devices instead) (TASK-0141).
+    ''' Retry interval (1 second) when network share is temporarily unreachable during profile export (TASK-0142).
     ''' </summary>
-    Public Shared Function AllowsCrossMachineProfileSync(platform As ChatPlatform) As Boolean
-        Return Not RequiresIndexedDbForSession(platform)
+    Public Const NetworkExportRetryIntervalMs As Integer = 1000
+
+    ''' <summary>
+    ''' Returns True if the platform should roam a single shared binary Chromium profile across different Windows PCs/users.
+    ''' In Mode 2 (shareWhatsAppAcrossPcs = True, default), WhatsApp roams across PCs with DPAPI cookie cleanup on PC switch;
+    ''' when disabled, each PC maintains an independent linked-device master under EBWebView/_machines/ (TASK-0141, TASK-0142).
+    ''' </summary>
+    Public Shared Function AllowsCrossMachineProfileSync(platform As ChatPlatform,
+                                                         Optional shareWhatsAppAcrossPcs As Boolean = True) As Boolean
+        If platform = ChatPlatform.WhatsApp Then
+            Return shareWhatsAppAcrossPcs
+        End If
+        Return True
+    End Function
+
+    ''' <summary>
+    ''' Returns the export priority order (lower number = exported first).
+    ''' WhatsApp always gets priority 0 so its stateful Signal keys are saved before any other platform (TASK-0142).
+    ''' </summary>
+    Public Shared Function GetExportPriority(platform As ChatPlatform) As Integer
+        If platform = ChatPlatform.WhatsApp Then Return 0
+        Return 1
+    End Function
+
+    ''' <summary>
+    ''' Returns True when Chromium DPAPI-encrypted cookie files must be stripped after importing a profile
+    ''' exported by a different Windows machine or user account (preserving IndexedDB and Local Storage) (TASK-0142).
+    ''' </summary>
+    Public Shared Function ShouldStripDpapiCookiesOnCrossMachineImport(isCrossMachineImport As Boolean) As Boolean
+        Return isCrossMachineImport
+    End Function
+
+    ''' <summary>
+    ''' Returns True when an exception thrown during network profile export indicates a transient
+    ''' network/SMB interruption that should be retried while preserving local cache (TASK-0142).
+    ''' </summary>
+    Public Shared Function IsRetryableNetworkExportError(ex As Exception) As Boolean
+        If ex Is Nothing Then Return False
+        If TypeOf ex Is IO.IOException OrElse
+           TypeOf ex Is UnauthorizedAccessException OrElse
+           TypeOf ex Is TimeoutException Then
+            Return True
+        End If
+        If ex.InnerException IsNot Nothing Then
+            Return IsRetryableNetworkExportError(ex.InnerException)
+        End If
+        Return False
     End Function
 
     ''' <summary>

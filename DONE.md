@@ -5,6 +5,15 @@
 
 ## 2026-12-23
 
+- [x] **TASK-0142** [High] Implement Mode 2 Portable WhatsApp Roaming, WhatsApp-First export priority, Windows shutdown hold, and 1-second network retry cache
+  - Result:
+    - Enabled Mode 2 Portable WhatsApp Roaming (`SettingsController.ShareWhatsAppSessionAcrossPcs = True` default, exposed in `SettingsWindow.xaml(.vb)`) with automatic selective DPAPI cookie stripping (`NetworkProfileSync.StripIncompatibleDpapiCookies`) on cross-PC/user imports while preserving `IndexedDB` and `Local Storage`.
+    - Added WhatsApp-First prioritized network export (`SessionRecoveryPolicy.GetExportPriority` + phased export in `AccountManager.SyncAllProfilesToNetworkAsync`) so WhatsApp saves first with dedicated SMB bandwidth before other platforms.
+    - Added Win32 shutdown/restart hold (`SetProcessShutdownParameters(&H3FF, 0)`, `WM_QUERYENDSESSION`/`WM_ENDSESSION` hook in `MainWindow.WindowProc`, `ShutdownBlockReasonCreate`/`Destroy`, `Application.OnSessionEnding`) so Windows waits while HidaChat closes WebView2 and finishes exporting to the network share.
+    - Added 1-second retry loop on transient network drops (`NetworkProfileSync.SyncLocalStagingToMasterWithRetryAsync`), `.pending_export.json` local cache protection across restarts, and a manual "Keep in local cache & exit" button in `ShutdownProgressDialog` with full 5-language localization in `Localization.vb`.
+    - Added `TestWhatsAppRoamingPriorityAndNetworkRetryAsync` in `Tests/SessionTests.vb`.
+  - Verification: Passed `dotnet build WhatsAppVB\HidaChat.vbproj --nologo` (0 warnings, 0 errors) and `Tests/HidaChat.SessionTests.vbproj` (2204 passing regression assertions).
+
 - [x] **TASK-0141** [High] Isolate WhatsApp network master profiles per PC/user and block exporting logged-out (`qr-visible`) sessions
   - Result:
     - Added `AllowsCrossMachineProfileSync`, `IsSameMachineAndUser`, and `ShouldExportProfileToMaster` in `SessionRecoveryPolicy.vb`.

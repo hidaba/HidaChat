@@ -7,8 +7,8 @@
         Topmost="True"
         ShowInTaskbar="False"
         ResizeMode="NoResize"
-        Width="430"
-        Height="170"
+        Width="450"
+        Height="195"
         UseLayoutRounding="True"
         SnapsToDevicePixels="True"
         FontFamily="Segoe UI"
@@ -32,6 +32,7 @@
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
@@ -82,8 +83,18 @@
                        Foreground="{DynamicResource AccentBrush}"
                        FontSize="12"
                        FontWeight="SemiBold"
-                       TextTrimming="CharacterEllipsis"
+                       TextWrapping="Wrap"
                        HorizontalAlignment="Left"/>
+
+            <!-- Shown only when network is offline during exit retry loop (TASK-0142) -->
+            <Button Grid.Row="3"
+                    x:Name="BtnCancelNetworkWait"
+                    Content="Keep in local cache &amp; exit"
+                    Visibility="Collapsed"
+                    Margin="0,10,0,0"
+                    Padding="12,5"
+                    HorizontalAlignment="Right"
+                    Click="BtnCancelNetworkWait_Click"/>
         </Grid>
     </Border>
 </Window>

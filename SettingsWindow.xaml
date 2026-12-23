@@ -759,6 +759,15 @@
                                 <TextBlock x:Name="TxtNetworkStagingHint"
                                            Text="Improves session stability and prevents WhatsApp disconnection when running from network shares (SMB/UNC)."
                                            Style="{StaticResource SettingsHintTextStyle}"/>
+                                <CheckBox x:Name="ChkShareWhatsAppSessionAcrossPcs"
+                                          Content="Share WhatsApp session across PCs (Portable Roaming)"
+                                          Margin="0,12,0,0"
+                                          Checked="ChkShareWhatsAppSessionAcrossPcs_Changed"
+                                          Unchecked="ChkShareWhatsAppSessionAcrossPcs_Changed"
+                                          Style="{StaticResource SettingsCheckBoxStyle}"/>
+                                <TextBlock x:Name="TxtShareWhatsAppSessionHint"
+                                           Text="One WhatsApp login works across all PCs using this network folder. Automatically cleans machine-specific cookies on PC switch and saves WhatsApp first on exit."
+                                           Style="{StaticResource SettingsHintTextStyle}"/>
                             </StackPanel>
                         </ui:ModernCard>
                     </StackPanel>

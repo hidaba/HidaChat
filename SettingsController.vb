@@ -428,6 +428,28 @@ Public Class SettingsController
         End Set
     End Property
 
+    Private _shareWhatsAppSessionAcrossPcs As Boolean = True
+    ''' <summary>
+    ''' When True (Mode 2 - Portable Roaming, default), shares the WhatsApp Web session across PCs via the network master
+    ''' with automatic DPAPI cookie cleanup on PC switch. When False, isolates WhatsApp profiles per PC/user (TASK-0142).
+    ''' </summary>
+    Public Property ShareWhatsAppSessionAcrossPcs As Boolean
+        Get
+            Return _shareWhatsAppSessionAcrossPcs
+        End Get
+        Set(value As Boolean)
+            If _shareWhatsAppSessionAcrossPcs <> value Then
+                _shareWhatsAppSessionAcrossPcs = value
+                NotifyPropertyChanged()
+                If _cachedSettings IsNot Nothing Then
+                    _cachedSettings("shareWhatsAppSessionAcrossPcs") = value
+                    _dirty = True
+                    Dim ignore = FlushAfterDebounceAsync()
+                End If
+            End If
+        End Set
+    End Property
+
 
     ' --- Correttore Ortografico (TODO #44) ---
     Private _enableSpellcheck As Boolean = True
@@ -1053,6 +1075,7 @@ Public Class SettingsController
         _enableSpellcheck = GetBoolSetting(settings, "enableSpellcheck", True)
         _suppressNetworkDriveWarning = GetBoolSetting(settings, "suppressNetworkDriveWarning", False)
         _enableNetworkProfileStaging = GetBoolSetting(settings, "enableNetworkProfileStaging", True)
+        _shareWhatsAppSessionAcrossPcs = GetBoolSetting(settings, "shareWhatsAppSessionAcrossPcs", True)
         _enableTabHibernation = GetBoolSetting(settings, "enableTabHibernation", True)
         _tabHibernationMinutes = GetIntSetting(settings, "tabHibernationMinutes", 30)
         _diskCacheLimitMb = GetIntSetting(settings, "diskCacheLimitMb", BrowserArgumentsPolicy.DefaultDiskCacheLimitMb)

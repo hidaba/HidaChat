@@ -825,32 +825,66 @@ Public Class AccountManager
         Return results.All(Function(closed) closed) AndAlso browserExited
     End Function
 
-    Public Async Function SyncAllProfilesToNetworkAsync(Optional isPeriodic As Boolean = False) As Task
+    ''' <summary>
+    ''' Exports all local staging profiles to the network master using WhatsApp-First priority ordering
+    ''' and 1-second network-interruption retries while keeping data cached locally (TODO #73, TASK-0141, TASK-0142).
+    ''' </summary>
+    Public Async Function SyncAllProfilesToNetworkAsync(Optional isPeriodic As Boolean = False,
+                                                        Optional onStatusUpdate As Action(Of String) = Nothing,
+                                                        Optional onNetworkRetry As Action(Of String, Integer) = Nothing,
+                                                        Optional cancellationToken As Threading.CancellationToken = Nothing) As Task
         If isPeriodic Then Return
         Dim activeNetworkAccounts = _accounts.ToList().Where(Function(a) a.UsesNetworkStaging).ToList()
         If activeNetworkAccounts.Count = 0 Then Return
 
-        Dim tasks = activeNetworkAccounts.Select(Async Function(acc)
+        Dim shareWaAcrossPcs = If(_settingsController IsNot Nothing, _settingsController.ShareWhatsAppSessionAcrossPcs, True)
+
+        ' Partition accounts by export priority: WhatsApp (priority 0) ALWAYS exports first with 100% SMB bandwidth (TASK-0142).
+        Dim orderedAccounts = activeNetworkAccounts.OrderBy(Function(a) SessionRecoveryPolicy.GetExportPriority(a.PlatformType)).ToList()
+        Dim priorityAccounts = orderedAccounts.Where(Function(a) SessionRecoveryPolicy.GetExportPriority(a.PlatformType) = 0).ToList()
+        Dim secondaryAccounts = orderedAccounts.Where(Function(a) SessionRecoveryPolicy.GetExportPriority(a.PlatformType) > 0).ToList()
+
+        Dim exportOneAsync As Func(Of AppAccounts, Task) = Async Function(acc As AppAccounts)
             Try
                 If acc.BrowserProfileReleased Then
                     If Not SessionRecoveryPolicy.ShouldExportProfileToMaster(acc.PlatformType, acc.LastKnownSessionUiState) Then
                         AppLogger.LogSync($"[EXPORT_REFUSED_LOGGED_OUT] account={acc.Id}, platform={acc.Platform}, uiState={acc.LastKnownSessionUiState}; skipping master export to prevent overwriting a healthy session.")
                     Else
-                        Dim machineScoped = Not SessionRecoveryPolicy.AllowsCrossMachineProfileSync(acc.PlatformType)
-                        Dim saved = Await NetworkProfileSync.SyncLocalStagingToMasterAsync(acc.Id, browserExited:=True, machineScoped:=machineScoped)
-                        If Not saved Then AppLogger.LogSync($"[EXPORT_NOT_SAVED] account={acc.Id}; local profile retained.")
+                        Dim machineScoped = Not SessionRecoveryPolicy.AllowsCrossMachineProfileSync(acc.PlatformType, shareWaAcrossPcs)
+                        Dim saved = Await NetworkProfileSync.SyncLocalStagingToMasterWithRetryAsync(
+                            acc.Id,
+                            acc.Platform,
+                            browserExited:=True,
+                            machineScoped:=machineScoped,
+                            retryIntervalMs:=SessionRecoveryPolicy.NetworkExportRetryIntervalMs,
+                            onRetryStatus:=Sub(attempt, reason)
+                                onNetworkRetry?.Invoke(acc.Name, attempt)
+                            End Sub,
+                            cancellationToken:=cancellationToken)
+                        If Not saved Then AppLogger.LogSync($"[EXPORT_NOT_SAVED] account={acc.Id}; local profile retained in cache.")
                     End If
                 Else
                     AppLogger.LogSync($"[EXPORT_SKIPPED] account={acc.Id}; no confirmed browser exit.")
                 End If
             Finally
-                ' All views were closed before this method is called. On a timeout no
-                ' copy is attempted; the OS releases any remaining lease on process exit.
+                ' All views were closed before this method is called. On a timeout or cancellation no
+                ' partial copy is published; the OS releases any remaining lease on process exit.
                 If acc.CanReleaseNetworkLease Then NetworkProfileSync.ReleaseSessionLock(acc.Id)
             End Try
-        End Function).ToArray()
+        End Function
 
-        Await Task.WhenAll(tasks)
+        ' Phase 1: WhatsApp accounts exported first, sequentially, with dedicated SMB bandwidth.
+        For Each waAcc In priorityAccounts
+            If cancellationToken.IsCancellationRequested Then Exit For
+            onStatusUpdate?.Invoke(waAcc.Name)
+            Await exportOneAsync(waAcc)
+        Next
+
+        ' Phase 2: All remaining accounts exported after WhatsApp is safely persisted on the network share.
+        If secondaryAccounts.Count > 0 AndAlso Not cancellationToken.IsCancellationRequested Then
+            Dim secondaryTasks = secondaryAccounts.Select(Function(acc) exportOneAsync(acc)).ToArray()
+            Await Task.WhenAll(secondaryTasks)
+        End If
     End Function
 
     ''' <summary>

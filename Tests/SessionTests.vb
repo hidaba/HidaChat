@@ -493,6 +493,7 @@ Module SessionTests
             TestExtractedUpdaterExecutableResolution()
             TestWhatsAppSessionResilienceAndPreSync()
             TestMachineScopedWhatsAppSyncAndLogoutGuard()
+            TestWhatsAppRoamingPriorityAndNetworkRetryAsync().GetAwaiter().GetResult()
         Finally
             NetworkProfileSync.ReleaseSessionLock("unit")
             Directory.Delete(testRoot, recursive:=True)
@@ -4669,9 +4670,11 @@ Module SessionTests
     End Sub
 
     Private Sub TestMachineScopedWhatsAppSyncAndLogoutGuard()
-        ' TASK-0141: Verify machine-scoped WhatsApp master isolation, cross-machine refresh guard, and qr-visible export guard.
-        Check(Not SessionRecoveryPolicy.AllowsCrossMachineProfileSync(ChatPlatform.WhatsApp),
-              "WhatsApp Web must not roam a single binary profile across different PCs/users")
+        ' TASK-0141 & TASK-0142: Verify isolated mode vs Mode 2 roaming, cross-machine refresh guard, and qr-visible export guard.
+        Check(SessionRecoveryPolicy.AllowsCrossMachineProfileSync(ChatPlatform.WhatsApp, shareWhatsAppAcrossPcs:=True),
+              "WhatsApp Web allows cross-machine roaming when Mode 2 (shareWhatsAppAcrossPcs=True) is enabled")
+        Check(Not SessionRecoveryPolicy.AllowsCrossMachineProfileSync(ChatPlatform.WhatsApp, shareWhatsAppAcrossPcs:=False),
+              "WhatsApp Web isolates per PC/user when shareWhatsAppAcrossPcs=False")
         For Each roamPlatform In {ChatPlatform.Telegram, ChatPlatform.Discord, ChatPlatform.OpenClaw, ChatPlatform.Hermes}
             Check(SessionRecoveryPolicy.AllowsCrossMachineProfileSync(roamPlatform),
                   $"{roamPlatform} allows cross-machine profile roaming")
@@ -4734,4 +4737,139 @@ Module SessionTests
             End Try
         End Try
     End Sub
+
+    Private Async Function TestWhatsAppRoamingPriorityAndNetworkRetryAsync() As Task
+        ' TASK-0142: Verify WhatsApp-first export priority, selective DPAPI cookie stripping,
+        ' .pending_export.json local cache marker, 1-second retry loop on transient network drops,
+        ' Windows WM_QUERYENDSESSION shutdown hold, and 5-language localization parity.
+        Check(SessionRecoveryPolicy.GetExportPriority(ChatPlatform.WhatsApp) = 0,
+              "WhatsApp export priority is 0 (highest)")
+        For Each otherPlatform In {ChatPlatform.Telegram, ChatPlatform.Discord, ChatPlatform.OpenClaw, ChatPlatform.Hermes}
+            Check(SessionRecoveryPolicy.GetExportPriority(otherPlatform) > SessionRecoveryPolicy.GetExportPriority(ChatPlatform.WhatsApp),
+                  $"{otherPlatform} exports after WhatsApp")
+        Next
+
+        Check(SessionRecoveryPolicy.NetworkExportRetryIntervalMs = 1000,
+              "Network export retry interval is 1000ms (1 second)")
+        Check(SessionRecoveryPolicy.ShouldStripDpapiCookiesOnCrossMachineImport(True),
+              "DPAPI cookies are stripped on cross-machine import")
+        Check(Not SessionRecoveryPolicy.ShouldStripDpapiCookiesOnCrossMachineImport(False),
+              "DPAPI cookies are preserved on same-machine import")
+        Check(SessionRecoveryPolicy.IsRetryableNetworkExportError(New IOException("network path not found")),
+              "IOException is classified as retryable network export error")
+        Check(SessionRecoveryPolicy.IsRetryableNetworkExportError(New TimeoutException("smb timeout")),
+              "TimeoutException is classified as retryable network export error")
+        Check(Not SessionRecoveryPolicy.IsRetryableNetworkExportError(New ArgumentException("bad arg")),
+              "ArgumentException is not classified as retryable network export error")
+
+        Dim sandboxRoot = Path.Combine(Path.GetTempPath(), $"HidaChat_Task0142_Test_{Guid.NewGuid():N}")
+        Try
+            ' 1. Selective DPAPI cookie stripping preserves IndexedDB and Local Storage
+            Dim profDir = Path.Combine(sandboxRoot, "profile")
+            Dim cookiesFile = WriteFile(Path.Combine(profDir, "Network"), "Cookies", "dpapi-encrypted")
+            Dim cookiesWal = WriteFile(Path.Combine(profDir, "Network"), "Cookies-wal", "wal")
+            Dim idbFile = WriteFile(Path.Combine(profDir, "IndexedDB", "https_web.whatsapp.com_0.indexeddb.leveldb"), "CURRENT", "MANIFEST-000001")
+            Dim lsFile = WriteFile(Path.Combine(profDir, "Local Storage", "leveldb"), "CURRENT", "MANIFEST-000001")
+
+            Dim removed = NetworkProfileSync.StripIncompatibleDpapiCookies(profDir)
+            Check(removed = 2, "StripIncompatibleDpapiCookies removes Cookies and Cookies-wal")
+            Check(Not File.Exists(cookiesFile) AndAlso Not File.Exists(cookiesWal), "DPAPI cookie files deleted")
+            Check(File.Exists(idbFile) AndAlso File.Exists(lsFile), "IndexedDB and Local Storage strictly preserved")
+
+            ' 2. Pending export marker write / detect / clear
+            Dim stagingDir = Path.Combine(sandboxRoot, "staging")
+            Directory.CreateDirectory(stagingDir)
+            NetworkProfileSync.WritePendingExportMarker(stagingDir, "account_wa", "WhatsApp")
+            Check(NetworkProfileSync.HasPendingExportMarkerForCurrentMachine(stagingDir),
+                  "Pending export marker detected for current machine/user")
+            Check(Not NetworkProfileSync.HasPendingExportMarkerForCurrentMachine(stagingDir, "OTHER-PC", "otheruser"),
+                  "Pending export marker not falsely matched for a different PC/user")
+            NetworkProfileSync.ClearPendingExportMarker(stagingDir)
+            Check(Not NetworkProfileSync.HasPendingExportMarkerForCurrentMachine(stagingDir),
+                  "Pending export marker cleared after confirmed export")
+
+            ' 3. Retry loop recovers automatically when network comes back on attempt 3
+            Dim attemptCounter As Integer = 0
+            Dim retryNotifications As New List(Of Integer)()
+            Dim recovered = Await NetworkProfileSync.SyncLocalStagingToMasterWithRetryAsync(
+                accountId:="account_wa_retry",
+                platform:="WhatsApp",
+                browserExited:=True,
+                machineScoped:=False,
+                retryIntervalMs:=50,
+                onRetryStatus:=Sub(att, reason) retryNotifications.Add(att),
+                cancellationToken:=CancellationToken.None,
+                maxRetries:=5,
+                exportActionOverride:=Function() Task.FromResult(True),
+                reachabilityCheckOverride:=Function()
+                    attemptCounter += 1
+                    Return attemptCounter >= 3
+                End Function)
+            Check(recovered, "SyncLocalStagingToMasterWithRetryAsync succeeds once network recovers on attempt 3")
+            Check(attemptCounter = 3, "Retry loop attempted exactly 3 times before succeeding")
+            Check(retryNotifications.Count = 2, "Retry status callback fired for the 2 offline attempts")
+
+            ' 4. Retry loop respects cancellation and preserves local cache cleanly
+            Using cts As New CancellationTokenSource()
+                Dim cancelAttempts As Integer = 0
+                Dim cancelledResult = Await NetworkProfileSync.SyncLocalStagingToMasterWithRetryAsync(
+                    accountId:="account_wa_cancel",
+                    platform:="WhatsApp",
+                    browserExited:=True,
+                    machineScoped:=False,
+                    retryIntervalMs:=50,
+                    onRetryStatus:=Sub(att, reason)
+                        cancelAttempts += 1
+                        If cancelAttempts >= 2 Then cts.Cancel()
+                    End Sub,
+                    cancellationToken:=cts.Token,
+                    maxRetries:=0,
+                    exportActionOverride:=Function() Task.FromResult(False),
+                    reachabilityCheckOverride:=Function() False)
+                Check(Not cancelledResult, "Cancelled network retry loop returns False cleanly")
+                Check(cancelAttempts = 2, "Retry loop stopped promptly upon user cancellation")
+            End Using
+
+            ' 5. 5-language localization parity for TASK-0142 keys
+            Dim langs = {"en", "it", "fr", "es", "de"}
+            Dim roamingLabels As New HashSet(Of String)(StringComparer.Ordinal)
+            Dim retryArgs As New Dictionary(Of String, String) From {{"account", "hidaba"}, {"attempt", "3"}}
+            For Each lang In langs
+                Dim loc = AppLocalizations.CreateForLanguage(lang)
+                Dim savingMsg = loc.Get("shutdown_stage_saving_account", retryArgs)
+                Dim retryMsg = loc.Get("shutdown_stage_network_retry", retryArgs)
+                Dim cancelBtn = loc.Get("shutdown_cancel_network_wait")
+                Dim roamLbl = loc.Get("share_whatsapp_across_pcs_label")
+                Dim roamHint = loc.Get("share_whatsapp_across_pcs_hint")
+                Check(savingMsg.Contains("hidaba") AndAlso savingMsg <> "shutdown_stage_saving_account",
+                      $"[{lang}] shutdown_stage_saving_account localized & interpolated")
+                Check(retryMsg.Contains("hidaba") AndAlso retryMsg.Contains("3") AndAlso retryMsg <> "shutdown_stage_network_retry",
+                      $"[{lang}] shutdown_stage_network_retry localized & interpolated")
+                Check(Not String.IsNullOrWhiteSpace(cancelBtn) AndAlso cancelBtn <> "shutdown_cancel_network_wait",
+                      $"[{lang}] shutdown_cancel_network_wait localized")
+                Check(Not String.IsNullOrWhiteSpace(roamLbl) AndAlso roamLbl <> "share_whatsapp_across_pcs_label",
+                      $"[{lang}] share_whatsapp_across_pcs_label localized")
+                Check(Not String.IsNullOrWhiteSpace(roamHint) AndAlso roamHint <> "share_whatsapp_across_pcs_hint",
+                      $"[{lang}] share_whatsapp_across_pcs_hint localized")
+                roamingLabels.Add(roamLbl)
+            Next
+            Check(roamingLabels.Count = 5, "share_whatsapp_across_pcs_label has 5 distinct translations")
+
+            ' 6. Source verification for WM_QUERYENDSESSION & SetProcessShutdownParameters
+            Dim mainWinPath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "MainWindow.xaml.vb"))
+            If File.Exists(mainWinPath) Then
+                Dim mainSrc = File.ReadAllText(mainWinPath)
+                Check(mainSrc.Contains("SetProcessShutdownParameters", StringComparison.Ordinal),
+                      "MainWindow registers SetProcessShutdownParameters for early shutdown notification")
+                Check(mainSrc.Contains("WM_QUERYENDSESSION", StringComparison.Ordinal) AndAlso
+                      mainSrc.Contains("BeginOsShutdownWithExport", StringComparison.Ordinal),
+                      "MainWindow intercepts WM_QUERYENDSESSION and starts full export while holding OS shutdown")
+            End If
+        Finally
+            Try
+                If Directory.Exists(sandboxRoot) Then Directory.Delete(sandboxRoot, recursive:=True)
+            Catch
+            End Try
+        End Try
+    End Function
 End Module

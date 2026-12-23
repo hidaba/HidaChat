@@ -137,8 +137,9 @@ Public Class SettingsWindow
                 ComboMaxAccounts.SelectedIndex = 1
             End If
 
-            ' 4f. Set Network Drive Staging CheckBox state
+            ' 4f. Set Network Drive Staging & WhatsApp Portable Roaming CheckBox states
             ChkEnableNetworkStaging.IsChecked = _settingsController.EnableNetworkProfileStaging
+            ChkShareWhatsAppSessionAcrossPcs.IsChecked = _settingsController.ShareWhatsAppSessionAcrossPcs
 
             ' 4g. Set Tab Hibernation state and timeout
             ChkEnableTabHibernation.IsChecked = _settingsController.EnableTabHibernation
@@ -1048,6 +1049,14 @@ Public Class SettingsWindow
         Await _settingsController.SaveSettingAsync("enableNetworkProfileStaging", enabled)
     End Sub
 
+    Private Async Sub ChkShareWhatsAppSessionAcrossPcs_Changed(sender As Object, e As RoutedEventArgs)
+        If _isInitializing Then Return
+        Dim chk = CType(sender, CheckBox)
+        Dim enabled = chk.IsChecked.GetValueOrDefault(True)
+        _settingsController.ShareWhatsAppSessionAcrossPcs = enabled
+        Await _settingsController.SaveSettingAsync("shareWhatsAppSessionAcrossPcs", enabled)
+    End Sub
+
     ' --- Tab Hibernation handlers ---
     Private Async Sub ChkEnableTabHibernation_Changed(sender As Object, e As RoutedEventArgs)
         If _isInitializing Then Return
@@ -1338,6 +1347,8 @@ Public Class SettingsWindow
         If CardNetworkStaging IsNot Nothing Then CardNetworkStaging.Header = loc.Get("network_drive_section")
         If ChkEnableNetworkStaging IsNot Nothing Then ChkEnableNetworkStaging.Content = loc.Get("enable_network_profile_staging")
         If TxtNetworkStagingHint IsNot Nothing Then TxtNetworkStagingHint.Text = loc.Get("enable_network_profile_staging_hint")
+        If ChkShareWhatsAppSessionAcrossPcs IsNot Nothing Then ChkShareWhatsAppSessionAcrossPcs.Content = loc.Get("share_whatsapp_across_pcs_label")
+        If TxtShareWhatsAppSessionHint IsNot Nothing Then TxtShareWhatsAppSessionHint.Text = loc.Get("share_whatsapp_across_pcs_hint")
 
         If CardHibernation IsNot Nothing Then CardHibernation.Header = loc.Get("tab_hibernation_section")
         If ChkEnableTabHibernation IsNot Nothing Then ChkEnableTabHibernation.Content = loc.Get("enable_tab_hibernation")

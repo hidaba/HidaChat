@@ -5,6 +5,17 @@
 
 ---
 
+## [1.6.16-beta] - 2026-12-23
+
+### Pre-release / Beta — Roaming Portabile WhatsApp (Modalità 2), Export WhatsApp-First, Blocco Chiusura Windows e Retry Rete 1s
+- **Roaming Portabile WhatsApp, Export Prioritario e Resilienza Rete (`SessionRecoveryPolicy.vb`, `NetworkProfileSync.vb`, `AccountManager.vb`, `AppAccounts.vb`, `MainWindow.xaml.vb`, `Application.xaml.vb`, `ShutdownProgressDialog.xaml(.vb)`, `SettingsController.vb`, `SettingsWindow.xaml(.vb)`, `Localization.vb`, `Constants.vb`, `Tests/SessionTests.vb` — TASK-0142)**:
+  - **Aggiunto** il Roaming Portabile WhatsApp Modalità 2 (`ShareWhatsAppSessionAcrossPcs = True` predefinito, configurabile in Impostazioni → Unità di Rete) affinché un solo login WhatsApp funzioni su tutti i PC che usano la cartella portabile di rete, pulendo automaticamente i soli cookie cifrati DPAPI incompatibili (`Network\Cookies*`) al cambio PC/utente (`StripIncompatibleDpapiCookies`) e preservando `IndexedDB` e `Local Storage`.
+  - **Migliorato** `AccountManager.SyncAllProfilesToNetworkAsync` con priorità deterministica **WhatsApp-First** (`SessionRecoveryPolicy.GetExportPriority`): gli account WhatsApp vengono esportati per primi con banda SMB dedicata al 100% prima di Telegram, Discord, OpenClaw ed Hermes.
+  - **Aggiunto** l'intercettamento dell'arresto/riavvio di Windows (`SetProcessShutdownParameters(&H3FF, 0)`, `WM_QUERYENDSESSION`, `WM_ENDSESSION`, `ShutdownBlockReasonCreate`/`Destroy`, `MainWindow.HandleOsSessionEnding`) che tiene ferma la chiusura del sistema operativo mentre HidaChat chiude WebView2 ed esporta WhatsApp e gli altri account sulla share di rete, rilasciando poi il blocco e chiudendosi automaticamente per far completare l'arresto a Windows.
+  - **Aggiunto** il meccanismo di resilienza alle interruzioni momentanee di rete (`NetworkProfileSync.SyncLocalStagingToMasterWithRetryAsync`, marker `.pending_export.json`, retry ogni 1 secondo) con stato in tempo reale in `ShutdownProgressDialog` e nel messaggio di blocco Windows, pulsante manuale "Mantieni in cache locale ed esci" in caso di rete assente e protezione all'avvio per non sovrascrivere la cache locale non ancora esportata dallo stesso PC.
+  - **Aggiunto** 5 nuove chiavi localizzate (`shutdown_stage_saving_account`, `shutdown_stage_network_retry`, `shutdown_cancel_network_wait`, `share_whatsapp_across_pcs_label`, `share_whatsapp_across_pcs_hint`) in tutte e 5 le lingue (`en`, `it`, `fr`, `es`, `de`) in `Localization.vb`.
+  - **Aggiunto** test di regressione (`TestWhatsAppRoamingPriorityAndNetworkRetryAsync`) in `Tests/SessionTests.vb` su priorità WhatsApp-first, pulizia selettiva cookie DPAPI, marker `.pending_export.json`, retry 1s con ripristino e cancellazione, hook `WM_QUERYENDSESSION` e parità 5 lingue (2204 asserzioni di regressione superate).
+
 ## [1.6.15-beta] - 2026-12-23
 
 ### Pre-release / Beta — Profili WhatsApp Isolati per PC e Protezione Master da Export Sloggati

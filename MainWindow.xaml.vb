@@ -65,9 +65,15 @@ Public Class MainWindow
     End Structure
 
     Private Const WM_GETMINMAXINFO As Integer = &H24
+    Private Const WM_QUERYENDSESSION As Integer = &H11
+    Private Const WM_ENDSESSION As Integer = &H16
     Private Const WM_SYSCOMMAND As Integer = &H112
     Private Const SC_SIZE As Integer = &HF000
     Private Const MONITOR_DEFAULTTONEAREST As Integer = 2
+
+    <DllImport("kernel32.dll", SetLastError:=True)>
+    Private Shared Function SetProcessShutdownParameters(dwLevel As UInteger, dwFlags As UInteger) As Boolean
+    End Function
 
     <DllImport("user32.dll")>
     Private Shared Function MonitorFromWindow(handle As IntPtr, flags As Integer) As IntPtr
@@ -94,12 +100,32 @@ Public Class MainWindow
         Dim handle = New WindowInteropHelper(Me).Handle
         Dim source = HwndSource.FromHwnd(handle)
         source?.AddHook(AddressOf WindowProc)
+        ' Request high shutdown notification priority so HidaChat is notified before SMB/network services tear down (TASK-0142).
+        Try
+            SetProcessShutdownParameters(&H3FFUI, 0UI)
+        Catch
+        End Try
     End Sub
 
     Private Function WindowProc(hwnd As IntPtr, msg As Integer, wParam As IntPtr, lParam As IntPtr, ByRef handled As Boolean) As IntPtr
         If msg = WM_GETMINMAXINFO Then
             WmGetMinMaxInfo(hwnd, lParam)
             handled = True
+        ElseIf msg = WM_QUERYENDSESSION Then
+            ' Hold Windows shutdown/restart until HidaChat finishes closing WebView2 and exporting WhatsApp + accounts (TASK-0142).
+            If _shutdownCompleted Then
+                handled = True
+                Return New IntPtr(1)
+            End If
+            BeginOsShutdownWithExport(hwnd)
+            handled = True
+            Return IntPtr.Zero
+        ElseIf msg = WM_ENDSESSION Then
+            If wParam <> IntPtr.Zero AndAlso Not _shutdownCompleted Then
+                PrepareForShutdown(isSessionEnding:=True)
+            End If
+            handled = True
+            Return IntPtr.Zero
         End If
         Return IntPtr.Zero
     End Function
@@ -323,7 +349,74 @@ Public Class MainWindow
 
 
     Private _isShuttingDown As Boolean = False
+    Private _shutdownCompleted As Boolean = False
+    Private _osShutdownBlockRegistered As Boolean = False
+    Private _osShutdownHwnd As IntPtr = IntPtr.Zero
     Private _shutdownTask As Task(Of Boolean)
+
+    Private Sub UpdateOsShutdownBlockReason(reason As String)
+        If _osShutdownHwnd = IntPtr.Zero OrElse String.IsNullOrWhiteSpace(reason) Then Return
+        Try
+            _osShutdownBlockRegistered = ShutdownBlockReasonCreate(_osShutdownHwnd, reason)
+        Catch
+        End Try
+    End Sub
+
+    Private Sub ClearOsShutdownBlockReason()
+        If _osShutdownBlockRegistered AndAlso _osShutdownHwnd <> IntPtr.Zero Then
+            Try
+                ShutdownBlockReasonDestroy(_osShutdownHwnd)
+            Catch
+            End Try
+            _osShutdownBlockRegistered = False
+        End If
+    End Sub
+
+    ''' <summary>
+    ''' Initiated on Windows WM_QUERYENDSESSION (PC shutdown or restart).
+    ''' Registers a Win32 shutdown block reason, starts full ordered shutdown + WhatsApp-first network export,
+    ''' and releases the OS block and exits automatically as soon as all data are safely saved (TASK-0142).
+    ''' </summary>
+    Public Function HandleOsSessionEnding() As Boolean
+        If _shutdownCompleted Then Return False
+        Dim hwnd As IntPtr = IntPtr.Zero
+        Try
+            hwnd = New WindowInteropHelper(Me).Handle
+        Catch
+        End Try
+        BeginOsShutdownWithExport(hwnd)
+        Return True
+    End Function
+
+    Private Sub BeginOsShutdownWithExport(hwnd As IntPtr)
+        If hwnd <> IntPtr.Zero Then
+            _osShutdownHwnd = hwnd
+            Dim loc = _settingsController?.Localizations
+            Dim reason = If(loc IsNot Nothing,
+                            loc.Get("shutdown_block_reason"),
+                            "Closing chat sessions and saving WhatsApp database...")
+            UpdateOsShutdownBlockReason(reason)
+        End If
+
+        If _isShuttingDown Then Return
+
+        AppLogger.LogApp("[OS_SHUTDOWN_DETECTED] Windows shutdown/restart intercepted; starting full ordered save (WhatsApp first).")
+        Dim ignore = CompleteOsShutdownAndExitAsync()
+    End Sub
+
+    Private Async Function CompleteOsShutdownAndExitAsync() As Task
+        Try
+            Await ShutdownAsync(exportProfiles:=True, isSessionEnding:=True)
+        Catch ex As Exception
+            Application.LogUnhandledException("CompleteOsShutdownAndExitAsync", ex)
+        Finally
+            ClearOsShutdownBlockReason()
+            Try
+                Application.Current?.Shutdown()
+            Catch
+            End Try
+        End Try
+    End Function
 
     Private Function ShutdownAsync(exportProfiles As Boolean, Optional isSessionEnding As Boolean = False) As Task(Of Boolean)
         If _shutdownTask IsNot Nothing Then Return _shutdownTask
@@ -382,17 +475,51 @@ Public Class MainWindow
             Application.LogUnhandledException("Shutdown.Save", ex)
         End Try
 
-        ' Fase 2: Sincronizzazione profili di rete (SMB/UNC) se abilitata
+        ' Fase 2: Sincronizzazione profili di rete (SMB/UNC) con priorità WhatsApp-First e retry 1s su caduta rete (TASK-0142)
         If exportProfiles Then
-            progressDlg?.UpdateStatus(If(loc IsNot Nothing, loc.Get("shutdown_stage_network_sync"), "Sincronizzazione profili e chat su cartella di rete..."))
+            Dim exportCts As New Threading.CancellationTokenSource()
+            progressDlg?.AttachCancelAction(Sub()
+                Try
+                    exportCts.Cancel()
+                Catch
+                End Try
+            End Sub)
+
+            Dim syncStageText = If(loc IsNot Nothing, loc.Get("shutdown_stage_network_sync"), "Saving WhatsApp and chat sessions to network folder...")
+            progressDlg?.UpdateStatus(syncStageText)
+            If isSessionEnding Then UpdateOsShutdownBlockReason(syncStageText)
+
             Try
-                Await _accountManager.SyncAllProfilesToNetworkAsync()
+                Await _accountManager.SyncAllProfilesToNetworkAsync(
+                    isPeriodic:=False,
+                    onStatusUpdate:=Sub(accName)
+                        Dim args As New Dictionary(Of String, String) From {{"account", accName}}
+                        Dim msg = If(loc IsNot Nothing,
+                                     loc.Get("shutdown_stage_saving_account", args),
+                                     $"Saving {accName} to network folder...")
+                        progressDlg?.UpdateStatus(msg)
+                        If isSessionEnding Then UpdateOsShutdownBlockReason(msg)
+                    End Sub,
+                    onNetworkRetry:=Sub(accName, attempt)
+                        Dim args As New Dictionary(Of String, String) From {
+                            {"account", accName},
+                            {"attempt", attempt.ToString()}
+                        }
+                        Dim retryMsg = If(loc IsNot Nothing,
+                                          loc.Get("shutdown_stage_network_retry", args),
+                                          $"Network interrupted ({accName}) — data cached locally, retrying in 1s (#{attempt})...")
+                        progressDlg?.UpdateStatus(retryMsg)
+                        progressDlg?.ShowCancelWaitButton(True)
+                        If isSessionEnding Then UpdateOsShutdownBlockReason(retryMsg)
+                    End Sub,
+                    cancellationToken:=exportCts.Token)
             Catch ex As Exception
                 Application.LogUnhandledException("Shutdown.ColdExport", ex)
+            Finally
+                exportCts.Dispose()
             End Try
         Else
-            ' Windows logoff/shutdown has a strict time budget: retain the local profile
-            ' and skip network I/O entirely. No background copy is started here.
+            ' Fallback non-export close path: retain local staging and release leases.
             For Each acc In _accountManager.Accounts
                 If acc.CanReleaseNetworkLease Then NetworkProfileSync.ReleaseSessionLock(acc.Id)
             Next
@@ -429,6 +556,7 @@ Public Class MainWindow
         Catch
         End Try
 
+        _shutdownCompleted = True
         Return allClosed
     End Function
 

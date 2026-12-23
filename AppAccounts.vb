@@ -1124,7 +1124,8 @@ Public Class AppAccounts
             Return False
         End If
 
-        Dim machineScoped = Not SessionRecoveryPolicy.AllowsCrossMachineProfileSync(PlatformType)
+        Dim shareWaAcrossPcs = If(settings IsNot Nothing, settings.ShareWhatsAppSessionAcrossPcs, True)
+        Dim machineScoped = Not SessionRecoveryPolicy.AllowsCrossMachineProfileSync(PlatformType, shareWaAcrossPcs)
         Dim importOk = Await NetworkProfileSync.SyncMasterToLocalStagingAsync(Id, machineScoped:=machineScoped)
         If importOk Then
             _networkStagingPreSynced = True
@@ -1172,7 +1173,8 @@ Public Class AppAccounts
         _environmentCreationStarted = False
 
         Dim safeProfileName = ProfileName
-        Dim machineScoped = Not SessionRecoveryPolicy.AllowsCrossMachineProfileSync(PlatformType)
+        Dim shareWaAcrossPcs = If(settings IsNot Nothing, settings.ShareWhatsAppSessionAcrossPcs, True)
+        Dim machineScoped = Not SessionRecoveryPolicy.AllowsCrossMachineProfileSync(PlatformType, shareWaAcrossPcs)
         Dim masterProfileDir = NetworkProfileSync.GetMasterProfileDir(Id, machineScoped:=machineScoped)
         If String.IsNullOrEmpty(_profilePath) Then
             _usesNetworkStaging = NetworkProfileSync.IsRunningOnNetwork AndAlso (settings Is Nothing OrElse settings.EnableNetworkProfileStaging)

@@ -5,6 +5,7 @@ Imports System.Text.Json
 Imports System.Text.Json.Serialization
 Imports System.Diagnostics
 Imports System.Text
+Imports System.Threading
 Imports System.Threading.Tasks
 
 ''' <summary>
@@ -202,20 +203,32 @@ Public Class NetworkProfileSync
 
             If Not ColdProfileCopy.HasData(staging) Then
                 AppLogger.LogSync($"[COLD_IMPORT] account={accountId}; first import into empty local staging (machineScoped={machineScoped}).")
+                Dim masterStateBeforeSeed = ReadSyncState(master)
                 Dim seeded = Await ColdProfileCopy.SeedIfEmptyAsync(master, staging)
                 If seeded Then
                     ClearStagingStale(staging, accountId)
+                    HandleCrossMachineDpapiCleanupIfNeeded(staging, masterStateBeforeSeed, accountId)
                 Else
                     MarkStagingStale(staging, accountId)
                 End If
                 Return seeded
             End If
 
+            ' If local staging holds an unexported offline cache from this same PC/user, preserve it so
+            ' local WhatsApp/chat state is never overwritten by an older network master (TASK-0142).
+            If HasPendingExportMarkerForCurrentMachine(staging) Then
+                ClearStagingStale(staging, accountId)
+                AppLogger.LogSync($"[LOCAL_PENDING_EXPORT_PRESERVED] account={accountId}; unexported local cache exists from this PC; keeping local staging to flush on next exit.")
+                Return True
+            End If
+
             If ShouldRefreshStagingFromMaster(master, staging, accountId, requireSameMachineAndUser:=machineScoped) Then
                 AppLogger.LogSync($"[COLD_IMPORT] account={accountId}; master has newer session data from network (machineScoped={machineScoped}). Refreshing local staging.")
+                Dim masterStateBeforeRefresh = ReadSyncState(master)
                 Dim refreshed = Await ColdProfileCopy.PublishAsync(master, staging)
                 If refreshed Then
                     ClearStagingStale(staging, accountId)
+                    HandleCrossMachineDpapiCleanupIfNeeded(staging, masterStateBeforeRefresh, accountId)
                     Return True
                 Else
                     MarkStagingStale(staging, accountId)
@@ -329,6 +342,193 @@ Public Class NetworkProfileSync
         Catch
             Return Nothing
         End Try
+    End Function
+
+    ''' <summary>
+    ''' Strips Chromium DPAPI-encrypted cookie files (Network\Cookies*) from a freshly imported profile when it
+    ''' originated on a different Windows PC/user, while strictly preserving IndexedDB, Local Storage, and Session Storage (TASK-0142).
+    ''' </summary>
+    Public Shared Function StripIncompatibleDpapiCookies(profileDir As String) As Integer
+        If String.IsNullOrWhiteSpace(profileDir) OrElse Not Directory.Exists(profileDir) Then Return 0
+        Dim removedCount As Integer = 0
+        Dim relativeTargets = {
+            Path.Combine("Network", "Cookies"),
+            Path.Combine("Network", "Cookies-journal"),
+            Path.Combine("Network", "Cookies-wal"),
+            Path.Combine("Network", "Cookies-shm"),
+            Path.Combine("Default", "Network", "Cookies"),
+            Path.Combine("Default", "Network", "Cookies-journal"),
+            Path.Combine("Default", "Network", "Cookies-wal"),
+            Path.Combine("Default", "Network", "Cookies-shm")
+        }
+        For Each relPath In relativeTargets
+            Dim fullPath = Path.Combine(profileDir, relPath)
+            If File.Exists(fullPath) Then
+                Try
+                    File.Delete(fullPath)
+                    removedCount += 1
+                Catch
+                End Try
+            End If
+        Next
+        Return removedCount
+    End Function
+
+    Private Shared Sub HandleCrossMachineDpapiCleanupIfNeeded(stagingDir As String, masterState As ProfileSyncState, accountId As String)
+        If masterState Is Nothing Then Return
+        Dim isCrossMachine = Not SessionRecoveryPolicy.IsSameMachineAndUser(masterState.Machine, masterState.User, Environment.MachineName, Environment.UserName)
+        If SessionRecoveryPolicy.ShouldStripDpapiCookiesOnCrossMachineImport(isCrossMachine) Then
+            Dim removed = StripIncompatibleDpapiCookies(stagingDir)
+            AppLogger.LogSync($"[DPAPI_COOKIES_STRIPPED] account={accountId}; imported from {masterState.Machine}\{masterState.User} onto {Environment.MachineName}\{Environment.UserName}; removed {removed} DPAPI cookie file(s), IndexedDB/LocalStorage preserved.")
+        End If
+    End Sub
+
+    Public Const PendingExportMarkerFileName As String = ".pending_export.json"
+
+    ''' <summary>
+    ''' Writes a pending-export marker in local staging when the network share is unreachable during exit (TASK-0142).
+    ''' </summary>
+    Public Shared Sub WritePendingExportMarker(stagingDir As String, accountId As String, platform As String)
+        Try
+            If String.IsNullOrWhiteSpace(stagingDir) OrElse Not Directory.Exists(stagingDir) Then Return
+            Dim markerPath = Path.Combine(stagingDir, PendingExportMarkerFileName)
+            Dim marker As New PendingExportMarker With {
+                .AccountId = accountId,
+                .Platform = If(platform, String.Empty),
+                .CreatedUtc = DateTime.UtcNow,
+                .Machine = Environment.MachineName,
+                .User = Environment.UserName
+            }
+            Dim json = JsonSerializer.Serialize(marker, New JsonSerializerOptions With {.WriteIndented = True})
+            File.WriteAllText(markerPath, json, Encoding.UTF8)
+        Catch ex As Exception
+            AppLogger.LogSync($"[PENDING_EXPORT_MARKER_WRITE_FAILED] account={accountId}: {ex.Message}")
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' Removes the pending-export marker after a confirmed export to the network master (TASK-0142).
+    ''' </summary>
+    Public Shared Sub ClearPendingExportMarker(stagingDir As String)
+        Try
+            If String.IsNullOrWhiteSpace(stagingDir) OrElse Not Directory.Exists(stagingDir) Then Return
+            Dim markerPath = Path.Combine(stagingDir, PendingExportMarkerFileName)
+            If File.Exists(markerPath) Then File.Delete(markerPath)
+        Catch
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' Returns True if local staging contains a pending-export marker written by this Windows PC/user (TASK-0142).
+    ''' </summary>
+    Public Shared Function HasPendingExportMarkerForCurrentMachine(stagingDir As String,
+                                                                   Optional currentMachine As String = Nothing,
+                                                                   Optional currentUser As String = Nothing) As Boolean
+        Try
+            If String.IsNullOrWhiteSpace(stagingDir) OrElse Not Directory.Exists(stagingDir) Then Return False
+            Dim markerPath = Path.Combine(stagingDir, PendingExportMarkerFileName)
+            If Not File.Exists(markerPath) Then Return False
+            Dim json = File.ReadAllText(markerPath, Encoding.UTF8)
+            Dim marker = JsonSerializer.Deserialize(Of PendingExportMarker)(json)
+            If marker Is Nothing Then Return False
+            Dim effMachine = If(String.IsNullOrWhiteSpace(currentMachine), Environment.MachineName, currentMachine)
+            Dim effUser = If(String.IsNullOrWhiteSpace(currentUser), Environment.UserName, currentUser)
+            Return SessionRecoveryPolicy.IsSameMachineAndUser(marker.Machine, marker.User, effMachine, effUser)
+        Catch
+            Return False
+        End Try
+    End Function
+
+    ''' <summary>
+    ''' Checks whether the network share root hosting the master profile is currently reachable (TASK-0142).
+    ''' </summary>
+    Public Shared Function IsNetworkShareReachable(Optional baseShareDir As String = Nothing) As Boolean
+        Try
+            Dim targetDir = If(String.IsNullOrWhiteSpace(baseShareDir), AppAccounts.SharedDataDirectory, baseShareDir)
+            If String.IsNullOrWhiteSpace(targetDir) Then Return False
+            Return Directory.Exists(targetDir)
+        Catch
+            Return False
+        End Try
+    End Function
+
+    ''' <summary>
+    ''' Exports local staging to the network master with automatic 1-second retry on transient network drops,
+    ''' keeping data safely cached in local staging with a .pending_export.json marker until connectivity returns (TASK-0142).
+    ''' </summary>
+    Public Shared Async Function SyncLocalStagingToMasterWithRetryAsync(accountId As String,
+                                                                        platform As String,
+                                                                        Optional browserExited As Boolean = False,
+                                                                        Optional machineScoped As Boolean = False,
+                                                                        Optional retryIntervalMs As Integer = SessionRecoveryPolicy.NetworkExportRetryIntervalMs,
+                                                                        Optional onRetryStatus As Action(Of Integer, String) = Nothing,
+                                                                        Optional cancellationToken As CancellationToken = Nothing,
+                                                                        Optional maxRetries As Integer = 0,
+                                                                        Optional exportActionOverride As Func(Of Task(Of Boolean)) = Nothing,
+                                                                        Optional reachabilityCheckOverride As Func(Of Boolean) = Nothing) As Task(Of Boolean)
+        Dim stagingDir = GetLocalStagingProfileDir(accountId)
+        Dim attempt As Integer = 0
+        Dim safeInterval = Math.Max(50, retryIntervalMs)
+
+        While True
+            cancellationToken.ThrowIfCancellationRequested()
+            attempt += 1
+
+            Dim reachable As Boolean = If(reachabilityCheckOverride IsNot Nothing, reachabilityCheckOverride(), IsNetworkShareReachable())
+            If reachable Then
+                Try
+                    Dim ok As Boolean
+                    If exportActionOverride IsNot Nothing Then
+                        ok = Await exportActionOverride()
+                    Else
+                        ok = Await SyncLocalStagingToMasterAsync(accountId, isPeriodic:=False, browserExited:=browserExited, machineScoped:=machineScoped)
+                    End If
+
+                    If ok Then
+                        ClearPendingExportMarker(stagingDir)
+                        If attempt > 1 Then
+                            AppLogger.LogSync($"[NETWORK_RETRY_SUCCEEDED] account={accountId}, platform={platform}; export succeeded on attempt #{attempt}.")
+                        End If
+                        Return True
+                    End If
+
+                    ' If export was intentionally refused (stale staging / master newer / no lock / no data), do not loop forever.
+                    If exportActionOverride Is Nothing AndAlso IsNetworkShareReachable() Then
+                        If IsStagingStale(stagingDir, accountId) OrElse Not HasSessionLock(accountId) OrElse Not ColdProfileCopy.HasData(stagingDir) Then
+                            Return False
+                        End If
+                    End If
+                Catch ex As OperationCanceledException
+                    Throw
+                Catch ex As Exception
+                    If Not SessionRecoveryPolicy.IsRetryableNetworkExportError(ex) Then
+                        AppLogger.LogSync($"[NETWORK_EXPORT_NON_RETRYABLE] account={accountId}: {ex.Message}")
+                        Return False
+                    End If
+                    AppLogger.LogSync($"[NETWORK_RETRY_ERROR] account={accountId}, attempt={attempt}: {ex.Message}")
+                End Try
+            Else
+                AppLogger.LogSync($"[NETWORK_UNREACHABLE] account={accountId}, attempt={attempt}; share unavailable, retaining local cache.")
+            End If
+
+            ' Keep profile data safely cached locally and mark as pending export.
+            WritePendingExportMarker(stagingDir, accountId, platform)
+
+            If maxRetries > 0 AndAlso attempt >= maxRetries Then
+                AppLogger.LogSync($"[NETWORK_RETRY_EXHAUSTED] account={accountId}; reached maxRetries={maxRetries}, local cache preserved.")
+                Return False
+            End If
+
+            onRetryStatus?.Invoke(attempt, If(reachable, "sync_failed", "network_offline"))
+
+            Try
+                Await Task.Delay(safeInterval, cancellationToken)
+            Catch exCancel As OperationCanceledException
+                AppLogger.LogSync($"[NETWORK_RETRY_CANCELLED] account={accountId}; user cancelled wait on attempt #{attempt}, local cache preserved.")
+                Return False
+            End Try
+        End While
+        Return False
     End Function
 
     ''' <summary>
@@ -449,4 +649,15 @@ Public Class ProfileSyncState
     Public Property Machine As String
     Public Property User As String
     Public Property Generation As Long
+End Class
+
+''' <summary>
+''' Marker written to local staging (.pending_export.json) when a network outage prevents immediate export on exit (TASK-0142).
+''' </summary>
+Public Class PendingExportMarker
+    Public Property AccountId As String
+    Public Property Platform As String
+    Public Property CreatedUtc As DateTime
+    Public Property Machine As String
+    Public Property User As String
 End Class

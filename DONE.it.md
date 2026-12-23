@@ -5,6 +5,15 @@
 
 ## 2026-12-23
 
+- [x] **TASK-0142** [Alta] Implementare Modalità 2 Roaming Portabile WhatsApp, export prioritario WhatsApp-First, blocco arresto Windows e cache retry rete ogni 1 secondo
+  - Risultato:
+    - Abilitato il Roaming Portabile WhatsApp Modalità 2 (`SettingsController.ShareWhatsAppSessionAcrossPcs = True` predefinito, esposto in `SettingsWindow.xaml(.vb)`) con pulizia selettiva automatica dei cookie DPAPI (`NetworkProfileSync.StripIncompatibleDpapiCookies`) al cambio PC/utente preservando `IndexedDB` e `Local Storage`.
+    - Aggiunto export di rete prioritario WhatsApp-First (`SessionRecoveryPolicy.GetExportPriority` + export a fasi in `AccountManager.SyncAllProfilesToNetworkAsync`) affinché WhatsApp venga salvato per primo con banda SMB dedicata prima delle altre piattaforme.
+    - Aggiunto blocco Win32 dell'arresto/riavvio di Windows (`SetProcessShutdownParameters(&H3FF, 0)`, hook `WM_QUERYENDSESSION`/`WM_ENDSESSION` in `MainWindow.WindowProc`, `ShutdownBlockReasonCreate`/`Destroy`, `Application.OnSessionEnding`) affinché Windows attenda il completamento della chiusura WebView2 e dell'export sulla share di rete.
+    - Aggiunto ciclo di retry ogni 1 secondo su cadute momentanee di rete (`NetworkProfileSync.SyncLocalStagingToMasterWithRetryAsync`), protezione cache locale `.pending_export.json` tra riavvii e pulsante manuale "Mantieni in cache locale ed esci" in `ShutdownProgressDialog` con localizzazione completa in 5 lingue in `Localization.vb`.
+    - Aggiunto `TestWhatsAppRoamingPriorityAndNetworkRetryAsync` in `Tests/SessionTests.vb`.
+  - Verifica: Superati `dotnet build WhatsAppVB\HidaChat.vbproj --nologo` (0 avvisi, 0 errori) e `Tests/HidaChat.SessionTests.vbproj` (2204 asserzioni di regressione superate).
+
 - [x] **TASK-0141** [Alta] Isolare i profili master di rete WhatsApp per PC/utente e bloccare l'export di sessioni sloggate (`qr-visible`)
   - Risultato:
     - Aggiunti `AllowsCrossMachineProfileSync`, `IsSameMachineAndUser` e `ShouldExportProfileToMaster` in `SessionRecoveryPolicy.vb`.

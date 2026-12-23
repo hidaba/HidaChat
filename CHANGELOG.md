@@ -5,6 +5,17 @@
 
 ---
 
+## [1.6.16-beta] - 2026-12-23
+
+### Pre-release / Beta — Portable WhatsApp Roaming (Mode 2), WhatsApp-First Export, Windows Shutdown Hold & 1-Second Network Retry
+- **Portable WhatsApp Roaming, Prioritized Export & Network Resilience (`SessionRecoveryPolicy.vb`, `NetworkProfileSync.vb`, `AccountManager.vb`, `AppAccounts.vb`, `MainWindow.xaml.vb`, `Application.xaml.vb`, `ShutdownProgressDialog.xaml(.vb)`, `SettingsController.vb`, `SettingsWindow.xaml(.vb)`, `Localization.vb`, `Constants.vb`, `Tests/SessionTests.vb` — TASK-0142)**:
+  - **Added** Mode 2 Portable WhatsApp Roaming (`ShareWhatsAppSessionAcrossPcs = True` by default, configurable in Settings → Network Drives) so one WhatsApp login works across all PCs using the portable network folder, automatically stripping incompatible machine-bound DPAPI cookie files (`Network\Cookies*`) on PC/user switch (`StripIncompatibleDpapiCookies`) while preserving `IndexedDB` and `Local Storage`.
+  - **Improved** `AccountManager.SyncAllProfilesToNetworkAsync` with deterministic **WhatsApp-First** export priority (`SessionRecoveryPolicy.GetExportPriority`): WhatsApp accounts export first with 100% dedicated SMB bandwidth before Telegram, Discord, OpenClaw, and Hermes.
+  - **Added** Windows shutdown/restart interception (`SetProcessShutdownParameters(&H3FF, 0)`, `WM_QUERYENDSESSION`, `WM_ENDSESSION`, `ShutdownBlockReasonCreate`/`Destroy`, `MainWindow.HandleOsSessionEnding`) that holds OS shutdown while HidaChat closes WebView2 and exports WhatsApp + accounts to the network share, then releases the block and exits cleanly so Windows completes shutdown/restart automatically.
+  - **Added** transient network outage resilience (`NetworkProfileSync.SyncLocalStagingToMasterWithRetryAsync`, `.pending_export.json` cache marker, 1-second retry loop) with live retry status updates in `ShutdownProgressDialog` and Windows shutdown reason text, an optional manual "Keep in local cache & exit" button when offline, and startup protection preserving unexported local cache from the same PC.
+  - **Added** 5 localized UI strings (`shutdown_stage_saving_account`, `shutdown_stage_network_retry`, `shutdown_cancel_network_wait`, `share_whatsapp_across_pcs_label`, `share_whatsapp_across_pcs_hint`) across all 5 languages (`en`, `it`, `fr`, `es`, `de`) in `Localization.vb`.
+  - **Added** regression tests (`TestWhatsAppRoamingPriorityAndNetworkRetryAsync`) in `Tests/SessionTests.vb` verifying WhatsApp-first priority, selective DPAPI cookie stripping, `.pending_export.json` markers, 1-second retry recovery and cancellation, `WM_QUERYENDSESSION` hooks, and 5-language parity (2204 passing regression assertions).
+
 ## [1.6.15-beta] - 2026-12-23
 
 ### Pre-release / Beta — Machine-Scoped WhatsApp Profiles & Logged-Out Master Export Guard
