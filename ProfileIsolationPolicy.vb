@@ -153,7 +153,7 @@ Public Module ProfileIsolationPolicy
             "Subresource Filter", "GraphiteDawnCache", "DawnCache", "DawnGraphiteCache",
             "DawnWebGPUCache", "GPUCache", "GPUPersistentCache", "CertificateRevocation",
             "WidevineCdm", "Recovery", "BrowserMetrics", "Crowd Deny", "Origin Trials",
-            "_trash", "_profile_locks", "extensions_crx_cache", "SmartScreen"
+            "_trash", "_profile_locks", "_machines", "extensions_crx_cache", "SmartScreen"
         }
         Return protectedNames.Contains(dirName)
     End Function

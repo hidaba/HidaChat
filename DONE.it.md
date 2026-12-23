@@ -5,6 +5,15 @@
 
 ## 2026-12-23
 
+- [x] **TASK-0141** [Alta] Isolare i profili master di rete WhatsApp per PC/utente e bloccare l'export di sessioni sloggate (`qr-visible`)
+  - Risultato:
+    - Aggiunti `AllowsCrossMachineProfileSync`, `IsSameMachineAndUser` e `ShouldExportProfileToMaster` in `SessionRecoveryPolicy.vb`.
+    - Aggiornato `NetworkProfileSync.vb` (`GetMachineUserScopeKey`, `GetMasterProfileDir`, `SyncMasterToLocalStagingAsync`, `ShouldRefreshStagingFromMaster`, `SyncLocalStagingToMasterAsync`) per salvare i master di rete WhatsApp in `EBWebView/_machines/{machine}_{user}/` e impedire sovrascritture cross-PC, eliminando errori DPAPI sui cookie e divergenze delle chiavi Signal tra computer diversi.
+    - Tracciato `LastKnownSessionUiState` in `AppAccounts.vb` dai messaggi `SESSION_UI_STATE` di `session-health.js` e aggiunto il blocco `EXPORT_REFUSED_LOGGED_OUT` in `AccountManager.SyncAllProfilesToNetworkAsync` affinché una sessione WhatsApp sloggata (`qr-visible`) non sovrascriva mai un master sano.
+    - Corretto `AppAccounts.Dispose` per preservare `_networkStagingPreSynced` quando `_environmentCreationStarted = False`, e protetta la cartella `_machines` in `ProfileIsolationPolicy.vb` e `StartupJunkCleanupPolicy.vb`.
+    - Aggiunto `TestMachineScopedWhatsAppSyncAndLogoutGuard` in `Tests/SessionTests.vb`.
+  - Verifica: Superati `dotnet build WhatsAppVB\HidaChat.vbproj --nologo` (0 avvisi, 0 errori) e `Tests/HidaChat.SessionTests.vbproj` (2153 asserzioni di regressione superate).
+
 - [x] **TASK-0140** [Alta] Prevenire la perdita della sessione WhatsApp dopo chiusura anomala, spegnimento Windows e sincronizzazione staging di rete multi-PC
   - Risultato:
     - Aggiunti `ShouldPreSyncBeforeSharedEnvironment`, `RequiresIndexedDbForSession`, `ShouldAutoWipeIndexedDb` e `GetShutdownWaitTimeoutMs` in `SessionRecoveryPolicy.vb`.

@@ -126,10 +126,33 @@ Public Class NetworkProfileSync
     End Property
 
     ''' <summary>
-    ''' Percorso master del profilo account sulla share di rete portabile (data/webview/WV2Profile_{id}).
+    ''' Returns a filesystem-safe machine/user scope key (e.g. "PC-STUDIO_hidab") used to isolate
+    ''' machine-bound profiles (such as WhatsApp Web) on shared network drives (TASK-0141).
     ''' </summary>
-    Public Shared Function GetMasterProfileDir(accountId As String) As String
+    Public Shared Function GetMachineUserScopeKey(Optional machineName As String = Nothing, Optional userName As String = Nothing) As String
+        Dim m = If(String.IsNullOrWhiteSpace(machineName), Environment.MachineName, machineName.Trim())
+        Dim u = If(String.IsNullOrWhiteSpace(userName), Environment.UserName, userName.Trim())
+        Dim raw = $"{m}_{u}"
+        Dim safe = System.Text.RegularExpressions.Regex.Replace(raw, "[^A-Za-z0-9_\-]", "_")
+        If String.IsNullOrWhiteSpace(safe) Then safe = "default_machine"
+        Return safe
+    End Function
+
+    ''' <summary>
+    ''' Master profile path on the portable network share.
+    ''' When machineScoped is True (e.g. WhatsApp Web), stores the master under EBWebView/_machines/{machine}_{user}/
+    ''' so separate PCs never overwrite each other's DPAPI cookies or Signal ratchet keys (TASK-0141).
+    ''' </summary>
+    Public Shared Function GetMasterProfileDir(accountId As String,
+                                               Optional machineScoped As Boolean = False,
+                                               Optional machineName As String = Nothing,
+                                               Optional userName As String = Nothing) As String
         ValidateAccountId(accountId)
+        If machineScoped Then
+            Dim scopeKey = GetMachineUserScopeKey(machineName, userName)
+            Dim folderName = ProfileIsolationPolicy.GetNativeProfileFolderName(accountId)
+            Return Path.Combine(AppAccounts.SharedDataDirectory, ProfileIsolationPolicy.SharedEbWebViewFolder, "_machines", scopeKey, folderName)
+        End If
         Return ProfileIsolationPolicy.ResolveEffectiveProfileDirectory(AppAccounts.SharedDataDirectory, accountId)
     End Function
 
@@ -166,18 +189,19 @@ Public Class NetworkProfileSync
     ''' Se lo staging locale esiste già ma il Master sulla rete è più recente (esportato da un altro PC),
     ''' aggiorna lo staging locale con la versione master per garantire la continuità della sessione (TODO #109).
     ''' </summary>
-    Public Shared Async Function SyncMasterToLocalStagingAsync(accountId As String) As Task(Of Boolean)
+    Public Shared Async Function SyncMasterToLocalStagingAsync(accountId As String,
+                                                               Optional machineScoped As Boolean = False) As Task(Of Boolean)
         If Not HasSessionLock(accountId) Then Return False
         Dim accountLock = GetAccountLock(accountId)
         Await accountLock.WaitAsync()
         Try
             Dim staging = GetLocalStagingProfileDir(accountId)
-            Dim master = GetMasterProfileDir(accountId)
+            Dim master = GetMasterProfileDir(accountId, machineScoped:=machineScoped)
             ColdProfileCopy.RecoverInterruptedPublication(staging)
             ColdProfileCopy.RecoverInterruptedPublication(master)
 
             If Not ColdProfileCopy.HasData(staging) Then
-                AppLogger.LogSync($"[COLD_IMPORT] account={accountId}; first import into empty local staging.")
+                AppLogger.LogSync($"[COLD_IMPORT] account={accountId}; first import into empty local staging (machineScoped={machineScoped}).")
                 Dim seeded = Await ColdProfileCopy.SeedIfEmptyAsync(master, staging)
                 If seeded Then
                     ClearStagingStale(staging, accountId)
@@ -187,8 +211,8 @@ Public Class NetworkProfileSync
                 Return seeded
             End If
 
-            If ShouldRefreshStagingFromMaster(master, staging, accountId) Then
-                AppLogger.LogSync($"[COLD_IMPORT] account={accountId}; master has newer session data from network. Refreshing local staging.")
+            If ShouldRefreshStagingFromMaster(master, staging, accountId, requireSameMachineAndUser:=machineScoped) Then
+                AppLogger.LogSync($"[COLD_IMPORT] account={accountId}; master has newer session data from network (machineScoped={machineScoped}). Refreshing local staging.")
                 Dim refreshed = Await ColdProfileCopy.PublishAsync(master, staging)
                 If refreshed Then
                     ClearStagingStale(staging, accountId)
@@ -205,7 +229,7 @@ Public Class NetworkProfileSync
                 End If
             Else
                 ClearStagingStale(staging, accountId)
-                AppLogger.LogSync($"[LOCAL_PROFILE_PRESERVED] account={accountId}; local staging is up to date with master.")
+                AppLogger.LogSync($"[LOCAL_PROFILE_PRESERVED] account={accountId}; local staging is up to date with master (machineScoped={machineScoped}).")
                 Return True
             End If
         Catch ex As Exception
@@ -223,9 +247,15 @@ Public Class NetworkProfileSync
     End Function
 
     ''' <summary>
-    ''' Determina se lo staging locale deve essere rinfrescato dal master su rete.
+    ''' Determines whether local staging should be refreshed from the network master.
+    ''' When requireSameMachineAndUser is True (WhatsApp Web), refuses to overwrite local staging with a profile exported by another PC/user (TASK-0141).
     ''' </summary>
-    Public Shared Function ShouldRefreshStagingFromMaster(master As String, staging As String, accountId As String) As Boolean
+    Public Shared Function ShouldRefreshStagingFromMaster(master As String,
+                                                          staging As String,
+                                                          accountId As String,
+                                                          Optional requireSameMachineAndUser As Boolean = False,
+                                                          Optional currentMachine As String = Nothing,
+                                                          Optional currentUser As String = Nothing) As Boolean
         If String.IsNullOrWhiteSpace(master) OrElse Not Directory.Exists(master) OrElse Not ColdProfileCopy.HasData(master) Then
             Return False
         End If
@@ -233,9 +263,18 @@ Public Class NetworkProfileSync
             Return True
         End If
 
-        ' 1. Verifica tramite metadati .sync_state.json
+        ' 1. Verify via .sync_state.json metadata
         Dim masterState = ReadSyncState(master)
         Dim stagingState = ReadSyncState(staging)
+
+        If requireSameMachineAndUser AndAlso masterState IsNot Nothing Then
+            Dim effMachine = If(String.IsNullOrWhiteSpace(currentMachine), Environment.MachineName, currentMachine)
+            Dim effUser = If(String.IsNullOrWhiteSpace(currentUser), Environment.UserName, currentUser)
+            If Not SessionRecoveryPolicy.IsSameMachineAndUser(masterState.Machine, masterState.User, effMachine, effUser) Then
+                AppLogger.LogSync($"[CROSS_MACHINE_IMPORT_SKIPPED] account={accountId}; master belongs to {masterState.Machine}\{masterState.User}, current is {effMachine}\{effUser}.")
+                Return False
+            End If
+        End If
 
         If masterState IsNot Nothing AndAlso stagingState IsNot Nothing Then
             If masterState.ExportedUtc > stagingState.ExportedUtc Then
@@ -247,7 +286,7 @@ Public Class NetworkProfileSync
             Return True
         End If
 
-        ' 2. Controllo differenziale file-by-file se i metadati non sono disponibili
+        ' 2. Differential file-by-file check if metadata is unavailable
         If ColdProfileCopy.HasModifications(master, staging) Then
             Return True
         End If
@@ -297,7 +336,9 @@ Public Class NetworkProfileSync
     ''' A periodic/live copy is deliberately a no-op, including Cookies and Local State.
     ''' </summary>
     Public Shared Async Function SyncLocalStagingToMasterAsync(accountId As String,
-            Optional isPeriodic As Boolean = False, Optional browserExited As Boolean = False) As Task(Of Boolean)
+            Optional isPeriodic As Boolean = False,
+            Optional browserExited As Boolean = False,
+            Optional machineScoped As Boolean = False) As Task(Of Boolean)
         If isPeriodic OrElse Not browserExited OrElse Not HasSessionLock(accountId) Then
             AppLogger.LogSync($"[LIVE_COPY_REFUSED] account={accountId}, periodic={isPeriodic}, exited={browserExited}")
             Return False
@@ -306,7 +347,7 @@ Public Class NetworkProfileSync
         Await accountLock.WaitAsync()
         Try
             Dim source = GetLocalStagingProfileDir(accountId)
-            Dim master = GetMasterProfileDir(accountId)
+            Dim master = GetMasterProfileDir(accountId, machineScoped:=machineScoped)
             If Not ColdProfileCopy.HasData(source) Then Return False
 
             ' Guard 1: Do not export if local staging was marked stale (TASK-0127)

@@ -833,8 +833,13 @@ Public Class AccountManager
         Dim tasks = activeNetworkAccounts.Select(Async Function(acc)
             Try
                 If acc.BrowserProfileReleased Then
-                    Dim saved = Await NetworkProfileSync.SyncLocalStagingToMasterAsync(acc.Id, browserExited:=True)
-                    If Not saved Then AppLogger.LogSync($"[EXPORT_NOT_SAVED] account={acc.Id}; local profile retained.")
+                    If Not SessionRecoveryPolicy.ShouldExportProfileToMaster(acc.PlatformType, acc.LastKnownSessionUiState) Then
+                        AppLogger.LogSync($"[EXPORT_REFUSED_LOGGED_OUT] account={acc.Id}, platform={acc.Platform}, uiState={acc.LastKnownSessionUiState}; skipping master export to prevent overwriting a healthy session.")
+                    Else
+                        Dim machineScoped = Not SessionRecoveryPolicy.AllowsCrossMachineProfileSync(acc.PlatformType)
+                        Dim saved = Await NetworkProfileSync.SyncLocalStagingToMasterAsync(acc.Id, browserExited:=True, machineScoped:=machineScoped)
+                        If Not saved Then AppLogger.LogSync($"[EXPORT_NOT_SAVED] account={acc.Id}; local profile retained.")
+                    End If
                 Else
                     AppLogger.LogSync($"[EXPORT_SKIPPED] account={acc.Id}; no confirmed browser exit.")
                 End If

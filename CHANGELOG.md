@@ -5,6 +5,16 @@
 
 ---
 
+## [1.6.15-beta] - 2026-12-23
+
+### Pre-release / Beta — Machine-Scoped WhatsApp Profiles & Logged-Out Master Export Guard
+- **Cross-PC WhatsApp Isolation & Anti-Poisoning Guards (`SessionRecoveryPolicy.vb`, `NetworkProfileSync.vb`, `AppAccounts.vb`, `AccountManager.vb`, `ProfileIsolationPolicy.vb`, `StartupJunkCleanupPolicy.vb`, `Constants.vb`, `Tests/SessionTests.vb` — TASK-0141)**:
+  - **Added** `AllowsCrossMachineProfileSync`, `IsSameMachineAndUser`, and `ShouldExportProfileToMaster` in `SessionRecoveryPolicy.vb`, plus machine/user-scoped master storage (`EBWebView/_machines/{machine}_{user}/`) in `NetworkProfileSync.vb` (`GetMachineUserScopeKey`, `GetMasterProfileDir`, `SyncMasterToLocalStagingAsync`, `ShouldRefreshStagingFromMaster`, `SyncLocalStagingToMasterAsync`) so each PC maintains its own independent WhatsApp Web linked-device profile without DPAPI cookie incompatibilities or cross-PC Signal key divergence.
+  - **Fixed** logged-out WhatsApp sessions (`SESSION_UI_STATE: qr-visible`) overwriting healthy network masters on exit by tracking `AppAccounts.LastKnownSessionUiState` and refusing export (`EXPORT_REFUSED_LOGGED_OUT`) in `AccountManager.SyncAllProfilesToNetworkAsync`.
+  - **Fixed** `AppAccounts.Dispose` resetting `_networkStagingPreSynced` before the first WebView2 launch (`_environmentCreationStarted = False`), eliminating redundant post-pre-sync checks during initial startup.
+  - **Protected** the `_machines` directory in both `ProfileIsolationPolicy.IsSystemOrProtectedDirectory` and `StartupJunkCleanupPolicy.ProtectedFolderNames`.
+  - **Added** regression tests (`TestMachineScopedWhatsAppSyncAndLogoutGuard`) in `Tests/SessionTests.vb` verifying machine-scoped WhatsApp master isolation, cross-machine refresh refusal, `qr-visible` export blocking, and `_machines` directory protection (2153 passing regression assertions).
+
 ## [1.6.14-beta] - 2026-12-23
 
 ### Pre-release / Beta — WhatsApp Session Resilience, Pre-Browser Network Sync & Safe Windows Shutdown

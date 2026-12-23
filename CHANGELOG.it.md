@@ -5,6 +5,16 @@
 
 ---
 
+## [1.6.15-beta] - 2026-12-23
+
+### Pre-release / Beta — Profili WhatsApp Isolati per PC e Protezione Master da Export Sloggati
+- **Isolamento WhatsApp Multi-PC e Guard Anti-Avvelenamento Master (`SessionRecoveryPolicy.vb`, `NetworkProfileSync.vb`, `AppAccounts.vb`, `AccountManager.vb`, `ProfileIsolationPolicy.vb`, `StartupJunkCleanupPolicy.vb`, `Constants.vb`, `Tests/SessionTests.vb` — TASK-0141)**:
+  - **Aggiunto** `AllowsCrossMachineProfileSync`, `IsSameMachineAndUser` e `ShouldExportProfileToMaster` in `SessionRecoveryPolicy.vb`, oltre al salvataggio master isolato per macchina/utente (`EBWebView/_machines/{machine}_{user}/`) in `NetworkProfileSync.vb` (`GetMachineUserScopeKey`, `GetMasterProfileDir`, `SyncMasterToLocalStagingAsync`, `ShouldRefreshStagingFromMaster`, `SyncLocalStagingToMasterAsync`), in modo che ogni PC mantenga il proprio dispositivo collegato WhatsApp Web indipendente senza incompatibilità DPAPI sui cookie o divergenze delle chiavi Signal tra PC diversi.
+  - **Corretto** il problema delle sessioni WhatsApp sloggate (`SESSION_UI_STATE: qr-visible`) che sovrascrivevano il master sano su rete all'uscita, tracciando `AppAccounts.LastKnownSessionUiState` e rifiutando l'export (`EXPORT_REFUSED_LOGGED_OUT`) in `AccountManager.SyncAllProfilesToNetworkAsync`.
+  - **Corretto** `AppAccounts.Dispose` che azzerava `_networkStagingPreSynced` prima del primo avvio di WebView2 (`_environmentCreationStarted = False`), eliminando controlli ridondanti subito dopo il pre-sync iniziale.
+  - **Protetto** la directory `_machines` sia in `ProfileIsolationPolicy.IsSystemOrProtectedDirectory` sia in `StartupJunkCleanupPolicy.ProtectedFolderNames`.
+  - **Aggiunto** test di regressione (`TestMachineScopedWhatsAppSyncAndLogoutGuard`) in `Tests/SessionTests.vb` su isolamento master WhatsApp per PC/utente, blocco refresh cross-PC, blocco export in stato `qr-visible` e protezione cartella `_machines` (2153 asserzioni di regressione superate).
+
 ## [1.6.14-beta] - 2026-12-23
 
 ### Pre-release / Beta — Resilienza Sessione WhatsApp, Pre-Sync di Rete Pre-Browser e Shutdown Windows Sicuro

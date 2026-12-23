@@ -977,6 +977,12 @@ Public Class AppAccounts
     Private _recoveryQueued As Boolean
     Private _lastRendererReloadUtc As DateTime = DateTime.MinValue
 
+    ''' <summary>
+    ''' Tracks the latest UI session state reported by session-health.js (e.g. "chat-list-visible", "qr-visible") (TASK-0141).
+    ''' </summary>
+    <JsonIgnore>
+    Public Property LastKnownSessionUiState As String = String.Empty
+
     <JsonIgnore>
     Public ReadOnly Property UsesNetworkStaging As Boolean
         Get
@@ -1118,10 +1124,11 @@ Public Class AppAccounts
             Return False
         End If
 
-        Dim importOk = Await NetworkProfileSync.SyncMasterToLocalStagingAsync(Id)
+        Dim machineScoped = Not SessionRecoveryPolicy.AllowsCrossMachineProfileSync(PlatformType)
+        Dim importOk = Await NetworkProfileSync.SyncMasterToLocalStagingAsync(Id, machineScoped:=machineScoped)
         If importOk Then
             _networkStagingPreSynced = True
-            AppLogger.LogSync($"[PRE_SYNC_READY] account={Id}; staging refreshed before shared WebView2 start.")
+            AppLogger.LogSync($"[PRE_SYNC_READY] account={Id}; staging refreshed before shared WebView2 start (machineScoped={machineScoped}).")
             Return True
         End If
 
@@ -1165,7 +1172,8 @@ Public Class AppAccounts
         _environmentCreationStarted = False
 
         Dim safeProfileName = ProfileName
-        Dim masterProfileDir = NetworkProfileSync.GetMasterProfileDir(Id)
+        Dim machineScoped = Not SessionRecoveryPolicy.AllowsCrossMachineProfileSync(PlatformType)
+        Dim masterProfileDir = NetworkProfileSync.GetMasterProfileDir(Id, machineScoped:=machineScoped)
         If String.IsNullOrEmpty(_profilePath) Then
             _usesNetworkStaging = NetworkProfileSync.IsRunningOnNetwork AndAlso (settings Is Nothing OrElse settings.EnableNetworkProfileStaging)
             _profilePath = If(_usesNetworkStaging, NetworkProfileSync.GetLocalStagingProfileDir(Id), masterProfileDir)
@@ -1177,7 +1185,7 @@ Public Class AppAccounts
             If Not String.IsNullOrEmpty(conflict) Then Throw New IOException(conflict)
             profileDir = NetworkProfileSync.GetLocalStagingProfileDir(Id)
             If Not _networkStagingPreSynced Then
-                Dim importOk = Await NetworkProfileSync.SyncMasterToLocalStagingAsync(Id)
+                Dim importOk = Await NetworkProfileSync.SyncMasterToLocalStagingAsync(Id, machineScoped:=machineScoped)
                 If Not importOk Then
                     If ColdProfileCopy.HasData(profileDir) Then
                         AppLogger.LogApp($"[STAGING_FALLBACK] account={Id}; network import failed but valid local staging exists; proceeding.")
@@ -1932,6 +1940,13 @@ Public Class AppAccounts
             Dim detailsText = If(detailsNode.ValueKind <> JsonValueKind.Undefined, detailsNode.ToString(), "")
 
             AppLogger.LogWhatsApp($"[{Id}] [{subType}] {detailsText}")
+
+            If subType = "SESSION_UI_STATE" AndAlso detailsNode.ValueKind = JsonValueKind.Object Then
+                Dim stateNode As JsonElement = Nothing
+                If detailsNode.TryGetProperty("state", stateNode) AndAlso stateNode.ValueKind = JsonValueKind.String Then
+                    LastKnownSessionUiState = stateNode.GetString()
+                End If
+            End If
 
             If subType = "INDEXEDDB_CORRUPTED" OrElse
                detailsText.IndexOf("Data lost due to missing file", StringComparison.OrdinalIgnoreCase) >= 0 OrElse
@@ -2863,7 +2878,11 @@ Public Class AppAccounts
 
             ' The network lease is released only by the owner after confirmed browser exit/export.
             _isCrashed = False
-            _networkStagingPreSynced = False
+            ' Only clear pre-sync flag if a WebView2 instance was actually started; avoids redundant sync
+            ' when RecreateAccountWebViewCoreAsync calls CloseWebViewAsync before initial startup (TASK-0141).
+            If _environmentCreationStarted Then
+                _networkStagingPreSynced = False
+            End If
             ActiveNotificationIds.Clear()
         Catch ex As Exception
             Debug.WriteLine($"Error disposing AppAccounts: {ex.Message}")

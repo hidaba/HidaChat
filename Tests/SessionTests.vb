@@ -492,6 +492,7 @@ Module SessionTests
             TestUpdateCheckerDialogLocalization()
             TestExtractedUpdaterExecutableResolution()
             TestWhatsAppSessionResilienceAndPreSync()
+            TestMachineScopedWhatsAppSyncAndLogoutGuard()
         Finally
             NetworkProfileSync.ReleaseSessionLock("unit")
             Directory.Delete(testRoot, recursive:=True)
@@ -4665,5 +4666,72 @@ Module SessionTests
             Check(accSrc.Contains("PromptProtectedStorageRecoveryAsync", StringComparison.Ordinal),
                   "AppAccounts prompts the user explicitly before wiping protected WhatsApp IndexedDB")
         End If
+    End Sub
+
+    Private Sub TestMachineScopedWhatsAppSyncAndLogoutGuard()
+        ' TASK-0141: Verify machine-scoped WhatsApp master isolation, cross-machine refresh guard, and qr-visible export guard.
+        Check(Not SessionRecoveryPolicy.AllowsCrossMachineProfileSync(ChatPlatform.WhatsApp),
+              "WhatsApp Web must not roam a single binary profile across different PCs/users")
+        For Each roamPlatform In {ChatPlatform.Telegram, ChatPlatform.Discord, ChatPlatform.OpenClaw, ChatPlatform.Hermes}
+            Check(SessionRecoveryPolicy.AllowsCrossMachineProfileSync(roamPlatform),
+                  $"{roamPlatform} allows cross-machine profile roaming")
+        Next
+
+        Check(SessionRecoveryPolicy.IsSameMachineAndUser("PC-STUDIO", "hidab", "pc-studio", "HIDAB"),
+              "IsSameMachineAndUser matches case-insensitively")
+        Check(Not SessionRecoveryPolicy.IsSameMachineAndUser("PC-STUDIO", "hidab", "PC-MIMMO", "massimo"),
+              "IsSameMachineAndUser rejects different machine and user")
+        Check(Not SessionRecoveryPolicy.IsSameMachineAndUser("PC-STUDIO", "hidab", "PC-STUDIO", "massimo"),
+              "IsSameMachineAndUser rejects different user on same machine")
+        Check(Not SessionRecoveryPolicy.IsSameMachineAndUser("", "hidab", "PC-STUDIO", "hidab"),
+              "IsSameMachineAndUser rejects missing metadata")
+
+        Check(Not SessionRecoveryPolicy.ShouldExportProfileToMaster(ChatPlatform.WhatsApp, "qr-visible"),
+              "WhatsApp export is refused when UI state is qr-visible (logged out)")
+        Check(Not SessionRecoveryPolicy.ShouldExportProfileToMaster(ChatPlatform.WhatsApp, "QR-VISIBLE"),
+              "WhatsApp export refusal is case-insensitive")
+        Check(SessionRecoveryPolicy.ShouldExportProfileToMaster(ChatPlatform.WhatsApp, "chat-list-visible"),
+              "WhatsApp export is allowed when chat-list-visible")
+        Check(SessionRecoveryPolicy.ShouldExportProfileToMaster(ChatPlatform.WhatsApp, ""),
+              "WhatsApp export is allowed when UI state is not qr-visible")
+        Check(SessionRecoveryPolicy.ShouldExportProfileToMaster(ChatPlatform.Telegram, "qr-visible"),
+              "Non-WhatsApp platforms are not blocked by WhatsApp qr-visible guard")
+
+        Check(ProfileIsolationPolicy.IsSystemOrProtectedDirectory("_machines"),
+              "ProfileIsolationPolicy protects _machines folder from orphan profile cleanup")
+        Check(StartupJunkCleanupPolicy.IsProtectedDirectory("_machines"),
+              "StartupJunkCleanupPolicy protects _machines folder from startup junk cleanup")
+
+        Dim sandboxRoot = Path.Combine(Path.GetTempPath(), $"HidaChat_Task0141_Test_{Guid.NewGuid():N}")
+        Dim prevSharedDir = AppAccounts.SharedDataDirectory
+        Try
+            AppAccounts.SharedDataDirectory = Path.Combine(sandboxRoot, "webview")
+            Dim studioMaster = NetworkProfileSync.GetMasterProfileDir("account_1784925628238", machineScoped:=True, machineName:="PC-STUDIO", userName:="hidab")
+            Dim mimmoMaster = NetworkProfileSync.GetMasterProfileDir("account_1784925628238", machineScoped:=True, machineName:="PC-MIMMO", userName:="massimo")
+            Check(Not String.Equals(studioMaster, mimmoMaster, StringComparison.OrdinalIgnoreCase),
+                  "Machine-scoped WhatsApp masters resolve to distinct directories per PC/user")
+            Check(studioMaster.Contains("_machines", StringComparison.OrdinalIgnoreCase) AndAlso
+                  studioMaster.Contains("PC-STUDIO_hidab", StringComparison.OrdinalIgnoreCase),
+                  "Machine-scoped master path includes _machines\\PC-STUDIO_hidab")
+
+            ' Cross-machine refresh guard on real temporary directories
+            Dim masterDir = Path.Combine(sandboxRoot, "master_wa")
+            Dim stagingDir = Path.Combine(sandboxRoot, "staging_wa")
+            WriteFile(masterDir, "dummy.dat", "master")
+            WriteFile(stagingDir, "dummy.dat", "staging")
+            WriteFile(masterDir, ".sync_state.json", "{""AccountId"":""account_1"",""ExportedUtc"":""2026-12-23T12:00:00Z"",""Machine"":""PC-STUDIO"",""User"":""hidab"",""Generation"":2}")
+            WriteFile(stagingDir, ".sync_state.json", "{""AccountId"":""account_1"",""ExportedUtc"":""2026-12-22T12:00:00Z"",""Machine"":""PC-MIMMO"",""User"":""massimo"",""Generation"":1}")
+
+            Check(Not NetworkProfileSync.ShouldRefreshStagingFromMaster(masterDir, stagingDir, "account_1", requireSameMachineAndUser:=True, currentMachine:="PC-MIMMO", currentUser:="massimo"),
+                  "ShouldRefreshStagingFromMaster refuses cross-machine overwrite when requireSameMachineAndUser=True")
+            Check(NetworkProfileSync.ShouldRefreshStagingFromMaster(masterDir, stagingDir, "account_1", requireSameMachineAndUser:=True, currentMachine:="PC-STUDIO", currentUser:="hidab"),
+                  "ShouldRefreshStagingFromMaster allows refresh when master belongs to same PC and user")
+        Finally
+            AppAccounts.SharedDataDirectory = prevSharedDir
+            Try
+                If Directory.Exists(sandboxRoot) Then Directory.Delete(sandboxRoot, recursive:=True)
+            Catch
+            End Try
+        End Try
     End Sub
 End Module

@@ -56,7 +56,8 @@ Public Module StartupJunkCleanupPolicy
         "Sync Data",
         "Network",
         "Default",
-        "EBWebView"
+        "EBWebView",
+        "_machines"
     }
 
     ''' <summary>

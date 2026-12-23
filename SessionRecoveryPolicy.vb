@@ -63,4 +63,39 @@ Friend NotInheritable Class SessionRecoveryPolicy
     Public Shared Function GetShutdownWaitTimeoutMs(isSessionEnding As Boolean) As Integer
         Return If(isSessionEnding, 4000, 10000)
     End Function
+
+    ''' <summary>
+    ''' Returns True if the platform can safely roam a single binary Chromium profile across different Windows PCs/users.
+    ''' WhatsApp Web returns False because Chromium DPAPI cookies are machine/user-bound and WhatsApp Signal ratchet keys
+    ''' diverge when roamed across PCs (WhatsApp natively supports multiple independent linked devices instead) (TASK-0141).
+    ''' </summary>
+    Public Shared Function AllowsCrossMachineProfileSync(platform As ChatPlatform) As Boolean
+        Return Not RequiresIndexedDbForSession(platform)
+    End Function
+
+    ''' <summary>
+    ''' Returns True when the recorded sync metadata belongs to the same Windows machine and user account.
+    ''' </summary>
+    Public Shared Function IsSameMachineAndUser(stateMachine As String,
+                                                stateUser As String,
+                                                currentMachine As String,
+                                                currentUser As String) As Boolean
+        If String.IsNullOrWhiteSpace(stateMachine) OrElse String.IsNullOrWhiteSpace(stateUser) OrElse
+           String.IsNullOrWhiteSpace(currentMachine) OrElse String.IsNullOrWhiteSpace(currentUser) Then
+            Return False
+        End If
+        Return String.Equals(stateMachine.Trim(), currentMachine.Trim(), StringComparison.OrdinalIgnoreCase) AndAlso
+               String.Equals(stateUser.Trim(), currentUser.Trim(), StringComparison.OrdinalIgnoreCase)
+    End Function
+
+    ''' <summary>
+    ''' Returns False when exporting the local profile would overwrite a healthy network master with a logged-out WhatsApp session (qr-visible) (TASK-0141).
+    ''' </summary>
+    Public Shared Function ShouldExportProfileToMaster(platform As ChatPlatform, lastKnownSessionUiState As String) As Boolean
+        If platform = ChatPlatform.WhatsApp AndAlso
+           String.Equals(If(lastKnownSessionUiState, "").Trim(), "qr-visible", StringComparison.OrdinalIgnoreCase) Then
+            Return False
+        End If
+        Return True
+    End Function
 End Class

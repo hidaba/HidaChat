@@ -5,6 +5,15 @@
 
 ## 2026-12-23
 
+- [x] **TASK-0141** [High] Isolate WhatsApp network master profiles per PC/user and block exporting logged-out (`qr-visible`) sessions
+  - Result:
+    - Added `AllowsCrossMachineProfileSync`, `IsSameMachineAndUser`, and `ShouldExportProfileToMaster` in `SessionRecoveryPolicy.vb`.
+    - Updated `NetworkProfileSync.vb` (`GetMachineUserScopeKey`, `GetMasterProfileDir`, `SyncMasterToLocalStagingAsync`, `ShouldRefreshStagingFromMaster`, `SyncLocalStagingToMasterAsync`) to scope WhatsApp network masters under `EBWebView/_machines/{machine}_{user}/` and refuse cross-machine overwrites, eliminating DPAPI cookie failures and Signal ratchet divergence between PCs.
+    - Tracked `LastKnownSessionUiState` in `AppAccounts.vb` from `session-health.js` `SESSION_UI_STATE` messages and added `EXPORT_REFUSED_LOGGED_OUT` guard in `AccountManager.SyncAllProfilesToNetworkAsync` so a logged-out WhatsApp (`qr-visible`) never overwrites a healthy master.
+    - Fixed `AppAccounts.Dispose` to preserve `_networkStagingPreSynced` when `_environmentCreationStarted = False`, and protected `_machines` in `ProfileIsolationPolicy.vb` and `StartupJunkCleanupPolicy.vb`.
+    - Added `TestMachineScopedWhatsAppSyncAndLogoutGuard` in `Tests/SessionTests.vb`.
+  - Verification: Passed `dotnet build WhatsAppVB\HidaChat.vbproj --nologo` (0 warnings, 0 errors) and `Tests/HidaChat.SessionTests.vbproj` (2153 passing regression assertions).
+
 - [x] **TASK-0140** [High] Prevent WhatsApp session loss after abnormal shutdown, Windows power-off, and multi-PC network staging sync
   - Result:
     - Added `ShouldPreSyncBeforeSharedEnvironment`, `RequiresIndexedDbForSession`, `ShouldAutoWipeIndexedDb`, and `GetShutdownWaitTimeoutMs` in `SessionRecoveryPolicy.vb`.
