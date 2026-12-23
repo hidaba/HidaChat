@@ -32,6 +32,17 @@
   - **Acceptance Test**: Start application with 3 accounts already registered and verify "+" button is immediately disabled on startup.
   - **Priority**: P3 (Low severity) | **Impact**: Low | **Effort**: Low
 
+- [ ] **TASK-0143** [Medium] Allow reordering account positions in the tab bar and settings
+  - **Files**: `AccountManager.vb`, `MainWindow.xaml`, `MainWindow.xaml.vb`, `SettingsWindow.xaml`, `SettingsWindow.xaml.vb`, `Localization.vb`
+  - **Problem / Need**: Accounts are currently displayed strictly in creation order, with no way for the user to change their position in the `MainWindow` tab strip or in the `SettingsWindow` account list.
+  - **Fix to Implement**:
+    - Add a `MoveAccountAsync` (or index-swap/reorder) method in `AccountManager.vb` that updates the `_accounts` collection order without disposing or reloading active WebView2 instances, and persists the updated order in `settings.json` (respecting `_loadFailed` safety guards).
+    - Support reordering in `MainWindow` (`AccountsList`, e.g., drag-and-drop tabs and/or context menu Move Left / Move Right actions) and in `SettingsWindow` (`AccountsList`, e.g., Move Up / Move Down buttons or drag-and-drop).
+    - Keep `MainWindow` and `SettingsWindow` synchronized when account order changes, preserving the currently active account selection.
+    - Add localized labels/tooltips across all 5 dictionaries in `Localization.vb` (`en`, `it`, `fr`, `es`, `de`).
+  - **Acceptance Test**: Reorder accounts from both `MainWindow` and `SettingsWindow`; verify active WebView2 sessions stay intact without reloading, the active tab remains selected, and the new order persists after restarting the application.
+  - **Priority**: P2 (Medium severity) | **Impact**: Medium | **Effort**: Low-Medium
+
 ## Platform Integrations
 
 - [ ] **TASK-0051** [High] Extension to New Web Platforms (Microsoft Teams, Slack)

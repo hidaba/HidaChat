@@ -391,7 +391,8 @@ Class Application
         dialog.SetIndeterminate(True)
         dialog.Show()
 
-        Dim backupDir = Path.Combine(tempDir, "backup")
+        Dim backupRootDir = UpdateBackupPolicy.GetBackupDirectory(installDir)
+        Dim backupZipPath As String = String.Empty
         Dim backupCreated As Boolean = False
 
         Task.Run(Sub()
@@ -470,16 +471,16 @@ Class Application
 
                 Thread.Sleep(500)
 
-                ' 2. Create safety backup of installation binaries before modifying files (TASK-0119)
+                ' 2. Create single compressed ZIP safety backup in '<installDir>\backup\' and prune obsolete backups (TASK-0119, TASK-0144)
                 dialog.UpdateStatus(UpdateCheckPolicy.GetUpdateStageText(loc, "update_stage_backup", "Creating safety backup of installation binaries..."))
                 Try
-                    UpdateBackupPolicy.CreateSafetyBackup(installDir, backupDir)
-                    backupCreated = True
+                    backupZipPath = UpdateBackupPolicy.CreateSafetyBackupZip(installDir, backupRootDir)
+                    backupCreated = Not String.IsNullOrWhiteSpace(backupZipPath) AndAlso File.Exists(backupZipPath)
                 Catch backupEx As Exception
                     AppLogger.LogApp($"[HandleApplyUpdateStartup] Backup creation warning: {backupEx.Message}")
                 End Try
 
-                ' 3. Copy updated files (strictly preserving the portable data/ directory)
+                ' 3. Copy updated files (strictly preserving portable 'data/' and 'backup/' directories)
                 dialog.UpdateStatus(UpdateCheckPolicy.GetUpdateStageText(loc, "update_stage_copying", "Applying update and updating application files..."))
                 CopyUpdateFiles(sourceDir, installDir)
 
@@ -490,10 +491,7 @@ Class Application
                 Catch
                 End Try
 
-                ' Clean up safety backup after verified successful copy (TASK-0119)
-                If backupCreated Then
-                    UpdateBackupPolicy.DeleteSafetyBackup(backupDir)
-                End If
+                ' Retain the single previous-version ZIP backup in '<installDir>\backup\'; obsolete backups were already pruned (TASK-0144).
 
                 ' Release session lock and installation update lock marker before relaunching updated app (TASK-0086)
                 If applySessionLock IsNot Nothing Then
@@ -529,19 +527,17 @@ Class Application
             Catch ex As Exception
                 Dim errMsg = ex.Message
 
-                ' Automatic rollback from safety backup if file copy failed (TASK-0119)
+                ' Automatic rollback from single ZIP safety backup if file copy failed (TASK-0119, TASK-0144)
                 Dim rollbackSucceeded As Boolean = False
-                If backupCreated Then
+                If backupCreated AndAlso Not String.IsNullOrWhiteSpace(backupZipPath) Then
                     dialog.Dispatcher.Invoke(Sub()
                         dialog.UpdateStatus(UpdateCheckPolicy.GetUpdateStageText(loc, "update_stage_rollback", "Restoring previous version from backup..."))
                     End Sub)
                     Try
-                        UpdateBackupPolicy.RestoreFromSafetyBackup(backupDir, installDir)
+                        UpdateBackupPolicy.RestoreFromSafetyBackupZip(backupZipPath, installDir)
                         rollbackSucceeded = True
                     Catch rbEx As Exception
                         AppLogger.LogApp($"[HandleApplyUpdateStartup] Rollback failure: {rbEx.Message}")
-                    Finally
-                        UpdateBackupPolicy.DeleteSafetyBackup(backupDir)
                     End Try
                 End If
 
@@ -611,7 +607,7 @@ Class Application
 
     ''' <summary>
     ''' Recursively copies update files from extracted source directory to installation directory,
-    ''' strictly preserving the 'data/' folder to ensure 100% portability and excluding temporary/runner scripts (TASK-0091).
+    ''' strictly preserving 'data/' and 'backup/' folders to ensure 100% portability and prevent recursive backup copies (TASK-0091, TASK-0144).
     ''' </summary>
     Private Shared Sub CopyUpdateFiles(sourceDir As String, installDir As String)
         If Not Directory.Exists(sourceDir) Then
@@ -624,9 +620,7 @@ Class Application
         Dim allDirs = Directory.GetDirectories(sourceDir, "*", SearchOption.AllDirectories)
         For Each dirPath In allDirs
             Dim relDir = Path.GetRelativePath(sourceDir, dirPath)
-            If relDir.Equals("data", StringComparison.OrdinalIgnoreCase) OrElse
-               relDir.StartsWith("data" & Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) OrElse
-               relDir.StartsWith("data/", StringComparison.OrdinalIgnoreCase) Then
+            If UpdateBackupPolicy.IsExcludedDirectory(relDir) Then
                 Continue For
             End If
 
@@ -639,9 +633,7 @@ Class Application
         Dim allFiles = Directory.GetFiles(sourceDir, "*", SearchOption.AllDirectories)
         For Each filePath In allFiles
             Dim relFile = Path.GetRelativePath(sourceDir, filePath)
-            If relFile.Equals("data", StringComparison.OrdinalIgnoreCase) OrElse
-               relFile.StartsWith("data" & Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) OrElse
-               relFile.StartsWith("data/", StringComparison.OrdinalIgnoreCase) Then
+            If UpdateBackupPolicy.IsExcludedDirectory(relFile) Then
                 Continue For
             End If
             If relFile.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) Then

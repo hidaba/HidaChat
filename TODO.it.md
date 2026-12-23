@@ -32,6 +32,17 @@
   - **Test di accettazione**: Avviare l'applicazione con 3 account già censiti e verificare che il pulsante "+" risulti immediatamente disabilitato all'avvio.
   - **Priorità**: P3 (Gravità bassa) | **Impatto**: Basso | **Sforzo**: Basso
 
+- [ ] **TASK-0143** [Media] Consentire lo spostamento e il riordino della posizione degli account nella barra schede e nelle impostazioni
+  - **File**: `AccountManager.vb`, `MainWindow.xaml`, `MainWindow.xaml.vb`, `SettingsWindow.xaml`, `SettingsWindow.xaml.vb`, `Localization.vb`
+  - **Problema / Esigenza**: Attualmente gli account vengono mostrati esclusivamente in ordine di creazione, senza alcuna possibilità per l'utente di modificarne la posizione nella barra delle schede di `MainWindow` o nell'elenco account di `SettingsWindow`.
+  - **Fix da implementare**:
+    - Aggiungere un metodo `MoveAccountAsync` (o di scambio/riordino indice) in `AccountManager.vb` che aggiorni l'ordine della collezione `_accounts` senza disporre o ricaricare le istanze WebView2 attive e salvi il nuovo ordine in `settings.json` (rispettando i controlli di sicurezza `_loadFailed`).
+    - Supportare il riordino sia in `MainWindow` (`AccountsList`, es. drag-and-drop delle schede e/o menu contestuale Sposta a sinistra / Sposta a destra) sia in `SettingsWindow` (`AccountsList`, es. pulsanti Sposta su / Sposta giù o drag-and-drop).
+    - Mantenere sincronizzati `MainWindow` e `SettingsWindow` al cambio d'ordine degli account, preservando la selezione dell'account attivo.
+    - Aggiungere le relative etichette/tooltip localizzati in tutti i 5 dizionari di `Localization.vb` (`en`, `it`, `fr`, `es`, `de`).
+  - **Test di accettazione**: Riordinare gli account sia da `MainWindow` che da `SettingsWindow`; verificare che le sessioni WebView2 attive restino intatte senza ricaricamenti, che la scheda attiva resti selezionata e che il nuovo ordine venga mantenuto dopo il riavvio dell'applicazione.
+  - **Priorità**: P2 (Gravità media) | **Impatto**: Medio | **Sforzo**: Basso-Medio
+
 ## Integrazione Piattaforme
 
 - [ ] **TASK-0051** [Alta] Estensione a Nuove Piattaforme Web (Microsoft Teams, Slack)

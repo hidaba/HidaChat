@@ -5,6 +5,17 @@
 
 ---
 
+## [1.6.17-beta] - 2026-12-23
+
+### Pre-release / Beta — Backup OTA in Singolo File ZIP, Retention Precedente e Fix Ricorsione `backup\backup`
+- **Compressione Backup OTA e Fix Ricorsione (`UpdateBackupPolicy.vb`, `Application.xaml.vb`, `UpdateScriptPolicy.vb`, `Constants.vb`, `Tests/SessionTests.vb` — TASK-0144)**:
+  - **Corretto** il bug di annidamento ricorsivo `backup\backup` durante gli aggiornamenti OTA, causato dalla creazione della cartella di backup dentro `tempDir`/`sourceDir` e dalla sua copia nella cartella di installazione senza escludere `backup/`.
+  - **Modificato** il backup di sicurezza OTA (`UpdateBackupPolicy.CreateSafetyBackupZip`, `Application.xaml.vb`) per creare un singolo archivio compresso `.zip` (`HidaChat-backup-v<prevVersion>-<timestamp>.zip`) in `<installDir>\backup\` con rinomina atomica `.tmp` ed esclusione rigorosa di `data/`, `.git/`, `backup/` e script temporanei.
+  - **Aggiunto** il pruning automatico dei backup obsoleti (`UpdateBackupPolicy.PruneObsoleteBackups`) per conservare esclusivamente l'ultimo file `.zip` della versione precedente ed eliminare automaticamente i vecchi archivi `.zip` e le vecchie cartelle/file sciolti di backup.
+  - **Migliorato** il rollback automatico (`UpdateBackupPolicy.RestoreFromSafetyBackupZip`) per ripristinare i binari direttamente dal singolo archivio `.zip` con protezione anti-Zip Slip e rigorosa preservazione di `data/` e `backup/`.
+  - **Corretto** lo script batch di fallback (`UpdateScriptPolicy.GenerateUpdateBatchScript`) per creare il backup temporaneo fuori da `tempDir`, escludere `backup/` in tutti i passaggi `robocopy` e archiviare la versione precedente come singolo file `.zip` in `<installDir>\backup\` rimuovendo i backup obsoleti.
+  - **Aggiunto** test di regressione (`TestSingleZipBackupAndNoRecursiveBackup`) in `Tests/SessionTests.vb` su regole di esclusione, creazione del singolo ZIP, pruning di backup obsoleti/legacy tra aggiornamenti consecutivi, rollback da ZIP, generazione dello script batch e verifica sorgente (2233 asserzioni di regressione superate).
+
 ## [1.6.16-beta] - 2026-12-23
 
 ### Pre-release / Beta — Roaming Portabile WhatsApp (Modalità 2), Export WhatsApp-First, Blocco Chiusura Windows e Retry Rete 1s

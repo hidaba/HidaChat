@@ -1,6 +1,7 @@
 Imports System
 Imports System.Collections.Generic
 Imports System.IO
+Imports System.IO.Compression
 Imports System.Linq
 Imports System.Net
 Imports System.Net.Http
@@ -494,6 +495,7 @@ Module SessionTests
             TestWhatsAppSessionResilienceAndPreSync()
             TestMachineScopedWhatsAppSyncAndLogoutGuard()
             TestWhatsAppRoamingPriorityAndNetworkRetryAsync().GetAwaiter().GetResult()
+            TestSingleZipBackupAndNoRecursiveBackup()
         Finally
             NetworkProfileSync.ReleaseSessionLock("unit")
             Directory.Delete(testRoot, recursive:=True)
@@ -4872,4 +4874,127 @@ Module SessionTests
             End Try
         End Try
     End Function
+
+    Private Sub TestSingleZipBackupAndNoRecursiveBackup()
+        ' TASK-0144: Verify single-ZIP OTA safety backup, automatic pruning of obsolete backups and legacy nested folders,
+        ' strict exclusion of backup/ and data/ to prevent recursive backup\backup nesting, ZIP rollback, and batch script safety.
+        Check(UpdateBackupPolicy.IsBackupPath("backup"), "IsBackupPath recognizes 'backup' (TASK-0144)")
+        Check(UpdateBackupPolicy.IsBackupPath("backup\old.zip"), "IsBackupPath recognizes 'backup\old.zip' (TASK-0144)")
+        Check(UpdateBackupPolicy.IsBackupPath("backup/backup/HidaChat.exe"), "IsBackupPath recognizes nested forward-slash backup path (TASK-0144)")
+        Check(Not UpdateBackupPolicy.IsBackupPath("HidaChat.exe"), "IsBackupPath returns False for application binary (TASK-0144)")
+        Check(UpdateBackupPolicy.IsExcludedDirectory("backup\1.5.9-beta"), "IsExcludedDirectory excludes backup subdirectories (TASK-0144)")
+        Check(UpdateBackupPolicy.ShouldExcludeFile("backup\HidaChat-backup-old.zip"), "ShouldExcludeFile excludes backup ZIP files (TASK-0144)")
+
+        Dim sampleZipName = UpdateBackupPolicy.BuildBackupZipFileName("v1.6.16-beta", New DateTime(2026, 12, 23, 17, 15, 0, DateTimeKind.Utc))
+        Check(sampleZipName = "HidaChat-backup-v1.6.16-beta-20261223-171500.zip", "BuildBackupZipFileName builds expected deterministic filename (TASK-0144)")
+
+        Dim sandboxRoot = Path.Combine(Path.GetTempPath(), $"HidaChat_ZipBackupTest_{Guid.NewGuid():N}")
+        Try
+            Dim installDir = Path.Combine(sandboxRoot, "install")
+            Dim backupRoot = UpdateBackupPolicy.GetBackupDirectory(installDir)
+            Directory.CreateDirectory(installDir)
+            Directory.CreateDirectory(Path.Combine(installDir, "runtimes", "win-x64"))
+            Directory.CreateDirectory(Path.Combine(installDir, "data", "webview"))
+            Directory.CreateDirectory(Path.Combine(backupRoot, "backup", "nested"))
+            Directory.CreateDirectory(Path.Combine(backupRoot, "1.5.9-beta"))
+
+            File.WriteAllText(Path.Combine(installDir, ".app_version"), "v1.6.16-beta")
+            File.WriteAllText(Path.Combine(installDir, "HidaChat.exe"), "BINARY-V1.6.16")
+            File.WriteAllText(Path.Combine(installDir, "runtimes", "win-x64", "WebView2Loader.dll"), "LOADER-V1.6.16")
+            File.WriteAllText(Path.Combine(installDir, "data", "settings.json"), "{""accounts"":[""keep""]}")
+            File.WriteAllText(Path.Combine(installDir, "update_temp.bat"), "@echo off")
+
+            ' Seed legacy obsolete backup artifacts (loose files, old ZIP, recursive backup\backup folder)
+            File.WriteAllText(Path.Combine(backupRoot, "HidaChat-backup-v1.6.10-beta-20261216-040000.zip"), "OLD-ZIP")
+            File.WriteAllText(Path.Combine(backupRoot, "HidaChat.exe"), "LOOSE-OLD-EXE")
+            File.WriteAllText(Path.Combine(backupRoot, "backup", "nested", "HidaChat.dll"), "RECURSIVE-JUNK")
+            File.WriteAllText(Path.Combine(backupRoot, "1.5.9-beta", "HidaChat.exe"), "OLD-FOLDER-EXE")
+
+            ' 1. First ZIP backup must prune all legacy folders/files and retain only the single new ZIP
+            Dim firstZip = UpdateBackupPolicy.CreateSafetyBackupZip(
+                installDir,
+                backupRoot,
+                timestampUtc:=New DateTime(2026, 12, 23, 17, 15, 0, DateTimeKind.Utc)
+            )
+            Check(File.Exists(firstZip), "First safety backup ZIP created (TASK-0144)")
+            Check(Directory.GetDirectories(backupRoot).Length = 0, "All legacy subdirectories inside backup/ were pruned (TASK-0144)")
+            Dim filesAfterFirst = Directory.GetFiles(backupRoot)
+            Check(filesAfterFirst.Length = 1 AndAlso Path.GetFullPath(filesAfterFirst(0)).Equals(Path.GetFullPath(firstZip), StringComparison.OrdinalIgnoreCase),
+                  "Only the single latest backup ZIP remains in backup/ after first update (TASK-0144)")
+
+            ' Verify ZIP contents exclude data/, backup/, and temp scripts while preserving binaries
+            Using archive = ZipFile.OpenRead(firstZip)
+                Dim entryNames = archive.Entries.Select(Function(e) e.FullName).ToList()
+                Check(entryNames.Contains("HidaChat.exe"), "Backup ZIP includes HidaChat.exe (TASK-0144)")
+                Check(entryNames.Contains("runtimes/win-x64/WebView2Loader.dll"), "Backup ZIP preserves relative subfolder structure (TASK-0144)")
+                Check(Not entryNames.Any(Function(n) n.StartsWith("data/", StringComparison.OrdinalIgnoreCase)), "Backup ZIP strictly excludes data/ (TASK-0144)")
+                Check(Not entryNames.Any(Function(n) n.StartsWith("backup/", StringComparison.OrdinalIgnoreCase)), "Backup ZIP strictly excludes backup/ (TASK-0144)")
+                Check(Not entryNames.Contains("update_temp.bat"), "Backup ZIP excludes updater scripts (TASK-0144)")
+            End Using
+
+            ' 2. Simulate subsequent OTA update: overwrite binaries and create second backup ZIP
+            File.WriteAllText(Path.Combine(installDir, ".app_version"), "v1.6.17-beta")
+            File.WriteAllText(Path.Combine(installDir, "HidaChat.exe"), "BINARY-V1.6.17")
+            Dim secondZip = UpdateBackupPolicy.CreateSafetyBackupZip(
+                installDir,
+                backupRoot,
+                timestampUtc:=New DateTime(2026, 12, 23, 17, 20, 0, DateTimeKind.Utc)
+            )
+            Check(File.Exists(secondZip), "Second safety backup ZIP created (TASK-0144)")
+            Check(Not File.Exists(firstZip), "Obsolete previous backup ZIP was deleted when newer backup was created (TASK-0144)")
+            Dim filesAfterSecond = Directory.GetFiles(backupRoot)
+            Check(filesAfterSecond.Length = 1 AndAlso Path.GetFullPath(filesAfterSecond(0)).Equals(Path.GetFullPath(secondZip), StringComparison.OrdinalIgnoreCase),
+                  "Exactly one backup ZIP exists after consecutive OTA updates (TASK-0144)")
+
+            ' 3. Verify rollback from single ZIP restores binaries without touching data/ or backup/
+            File.WriteAllText(Path.Combine(installDir, "HidaChat.exe"), "CORRUPTED-V1.6.18")
+            File.WriteAllText(Path.Combine(installDir, "data", "settings.json"), "{""accounts"":[""user-modified""]}")
+            UpdateBackupPolicy.RestoreFromSafetyBackup(secondZip, installDir)
+            Check(File.ReadAllText(Path.Combine(installDir, "HidaChat.exe")) = "BINARY-V1.6.17",
+                  "RestoreFromSafetyBackup restores working binary from ZIP archive (TASK-0144)")
+            Check(File.ReadAllText(Path.Combine(installDir, "data", "settings.json")) = "{""accounts"":[""user-modified""]}",
+                  "RestoreFromSafetyBackup preserves user data/ untouched (TASK-0144)")
+            Check(File.Exists(secondZip), "RestoreFromSafetyBackup preserves backup ZIP in backup/ (TASK-0144)")
+
+            ' 4. Verify fallback batch script places BACKUP_DIR outside TEMP_DIR and excludes backup/ from robocopy
+            Dim tempDir = Path.Combine(sandboxRoot, "HidaChat_Update_sess1")
+            Dim script = UpdateScriptPolicy.GenerateUpdateBatchScript(
+                sourceDir:=tempDir,
+                installDir:=installDir,
+                targetExeName:="HidaChat.exe",
+                latestVersion:="1.6.17-beta",
+                callerPid:=1234,
+                tempDir:=tempDir,
+                tempZipPath:=Path.Combine(sandboxRoot, "update.zip"),
+                logFilePath:=Path.Combine(installDir, "data", "updates.log")
+            )
+            Check(Not script.Contains($"BACKUP_DIR={tempDir}\backup", StringComparison.OrdinalIgnoreCase),
+                  "Batch script does not place BACKUP_DIR inside TEMP_DIR/SRC (TASK-0144)")
+            Check(script.Contains("BACKUP_DIR=" & tempDir & "_backup", StringComparison.OrdinalIgnoreCase),
+                  "Batch script places temporary BACKUP_DIR outside TEMP_DIR (TASK-0144)")
+            Check(script.Contains("""%DST%\backup""") AndAlso script.Contains("""%SRC%\backup"""),
+                  "Batch script excludes backup/ from robocopy backup and apply steps (TASK-0144)")
+            Check(script.Contains("Compress-Archive", StringComparison.OrdinalIgnoreCase) AndAlso script.Contains("BACKUP_ROOT=", StringComparison.OrdinalIgnoreCase),
+                  "Batch script archives previous version as single ZIP and prunes obsolete backups (TASK-0144)")
+
+            ' 5. Source-level verification of Application.xaml.vb
+            Dim appVbPath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "Application.xaml.vb"))
+            If File.Exists(appVbPath) Then
+                Dim appSrc = File.ReadAllText(appVbPath)
+                Check(appSrc.Contains("UpdateBackupPolicy.CreateSafetyBackupZip(", StringComparison.Ordinal),
+                      "Application.xaml.vb creates single-ZIP safety backup during OTA apply (TASK-0144)")
+                Check(appSrc.Contains("UpdateBackupPolicy.RestoreFromSafetyBackupZip(", StringComparison.Ordinal),
+                      "Application.xaml.vb restores from single-ZIP safety backup on rollback (TASK-0144)")
+                Check(appSrc.Contains("UpdateBackupPolicy.IsExcludedDirectory(", StringComparison.Ordinal),
+                      "Application.xaml.vb CopyUpdateFiles excludes both data/ and backup/ (TASK-0144)")
+                Check(Not appSrc.Contains("Path.Combine(tempDir, ""backup"")", StringComparison.OrdinalIgnoreCase),
+                      "Application.xaml.vb no longer creates backup folder inside tempDir/sourceDir (TASK-0144)")
+            End If
+        Finally
+            Try
+                If Directory.Exists(sandboxRoot) Then Directory.Delete(sandboxRoot, recursive:=True)
+            Catch
+            End Try
+        End Try
+    End Sub
 End Module

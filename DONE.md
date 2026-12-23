@@ -5,6 +5,14 @@
 
 ## 2026-12-23
 
+- [x] **TASK-0144** [High] Fix recursive `backup\backup` OTA bug, store previous-version backup as a single ZIP archive, and automatically prune obsolete backups
+  - Result:
+    - Added `IsBackupPath`, `IsExcludedDirectory`, `GetBackupDirectory`, `ReadInstalledVersion`, `BuildBackupZipFileName`, `CreateSafetyBackupZip`, `PruneObsoleteBackups`, and `RestoreFromSafetyBackupZip` in `UpdateBackupPolicy.vb`, updating `ShouldExcludeFile` and legacy helpers to strictly exclude `backup/` alongside `data/` and `.git/`.
+    - Updated `Application.xaml.vb` (`HandleApplyUpdateStartup` and `CopyUpdateFiles`) to create a single compressed `.zip` backup in `<installDir>\backup\`, prune all obsolete `.zip` files and legacy loose backup folders/files, retain only the latest previous-version `.zip`, restore directly from it on rollback, and strictly exclude `backup/` from update copies.
+    - Updated `UpdateScriptPolicy.vb` (`GenerateUpdateBatchScript`) to stage temporary backups outside `tempDir`, exclude `backup/` from all `robocopy` commands, and archive the previous version as a single `.zip` in `<installDir>\backup\` while removing obsolete backups.
+    - Added `TestSingleZipBackupAndNoRecursiveBackup` in `Tests/SessionTests.vb`.
+  - Verification: Passed `dotnet build -c Release --nologo HidaChat.vbproj` (0 warnings, 0 errors) and `dotnet run --project Tests\HidaChat.SessionTests.vbproj -c Release` (2233 passing regression assertions).
+
 - [x] **TASK-0142** [High] Implement Mode 2 Portable WhatsApp Roaming, WhatsApp-First export priority, Windows shutdown hold, and 1-second network retry cache
   - Result:
     - Enabled Mode 2 Portable WhatsApp Roaming (`SettingsController.ShareWhatsAppSessionAcrossPcs = True` default, exposed in `SettingsWindow.xaml(.vb)`) with automatic selective DPAPI cookie stripping (`NetworkProfileSync.StripIncompatibleDpapiCookies`) on cross-PC/user imports while preserving `IndexedDB` and `Local Storage`.

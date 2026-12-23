@@ -5,6 +5,14 @@
 
 ## 2026-12-23
 
+- [x] **TASK-0144** [Alta] Correggere il bug ricorsivo `backup\backup` dell'updater OTA, salvare il backup della versione precedente come singolo file ZIP ed eliminare automaticamente i backup obsoleti
+  - Risultato:
+    - Aggiunti `IsBackupPath`, `IsExcludedDirectory`, `GetBackupDirectory`, `ReadInstalledVersion`, `BuildBackupZipFileName`, `CreateSafetyBackupZip`, `PruneObsoleteBackups` e `RestoreFromSafetyBackupZip` in `UpdateBackupPolicy.vb`, aggiornando `ShouldExcludeFile` e gli helper esistenti per escludere rigorosamente `backup/` insieme a `data/` e `.git/`.
+    - Aggiornato `Application.xaml.vb` (`HandleApplyUpdateStartup` e `CopyUpdateFiles`) per creare un singolo backup compresso `.zip` in `<installDir>\backup\`, eliminare automaticamente tutti i vecchi `.zip` e le cartelle/file sciolti obsoleti, conservare solo l'ultimo `.zip` della versione precedente, eseguire il rollback direttamente dallo ZIP ed escludere rigorosamente `backup/` dalla copia di aggiornamento.
+    - Aggiornato `UpdateScriptPolicy.vb` (`GenerateUpdateBatchScript`) per creare lo staging temporaneo del backup fuori da `tempDir`, escludere `backup/` da tutti i comandi `robocopy` e archiviare la versione precedente come singolo `.zip` in `<installDir>\backup\` eliminando i backup obsoleti.
+    - Aggiunto `TestSingleZipBackupAndNoRecursiveBackup` in `Tests/SessionTests.vb`.
+  - Verifica: Superati `dotnet build -c Release --nologo HidaChat.vbproj` (0 avvisi, 0 errori) e `dotnet run --project Tests\HidaChat.SessionTests.vbproj -c Release` (2233 asserzioni di regressione superate).
+
 - [x] **TASK-0142** [Alta] Implementare Modalità 2 Roaming Portabile WhatsApp, export prioritario WhatsApp-First, blocco arresto Windows e cache retry rete ogni 1 secondo
   - Risultato:
     - Abilitato il Roaming Portabile WhatsApp Modalità 2 (`SettingsController.ShareWhatsAppSessionAcrossPcs = True` predefinito, esposto in `SettingsWindow.xaml(.vb)`) con pulizia selettiva automatica dei cookie DPAPI (`NetworkProfileSync.StripIncompatibleDpapiCookies`) al cambio PC/utente preservando `IndexedDB` e `Local Storage`.

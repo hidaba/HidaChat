@@ -5,6 +5,17 @@
 
 ---
 
+## [1.6.17-beta] - 2026-12-23
+
+### Pre-release / Beta — Single-ZIP OTA Backup Retention & Recursive `backup\backup` Fix
+- **OTA Safety Backup Compression & Recursion Fix (`UpdateBackupPolicy.vb`, `Application.xaml.vb`, `UpdateScriptPolicy.vb`, `Constants.vb`, `Tests/SessionTests.vb` — TASK-0144)**:
+  - **Fixed** recursive `backup\backup` nesting during OTA updates caused by creating the safety backup folder inside `tempDir`/`sourceDir` and copying it into the installation directory without excluding `backup/`.
+  - **Changed** OTA safety backups (`UpdateBackupPolicy.CreateSafetyBackupZip`, `Application.xaml.vb`) to create a single compressed `.zip` archive (`HidaChat-backup-v<prevVersion>-<timestamp>.zip`) inside `<installDir>\backup\` with atomic `.tmp` rename and strict exclusion of `data/`, `.git/`, `backup/`, and temporary scripts.
+  - **Added** automatic obsolete backup pruning (`UpdateBackupPolicy.PruneObsoleteBackups`) so only the latest previous-version `.zip` archive is retained while older `.zip` files and legacy loose backup folders/files are removed automatically.
+  - **Improved** automatic rollback (`UpdateBackupPolicy.RestoreFromSafetyBackupZip`) to restore binaries directly from the single `.zip` archive with Zip Slip path-traversal protection and strict preservation of `data/` and `backup/`.
+  - **Fixed** the batch fallback script (`UpdateScriptPolicy.GenerateUpdateBatchScript`) to stage temporary backups outside `tempDir`, exclude `backup/` in all `robocopy` steps, and archive the previous version as a single `.zip` in `<installDir>\backup\` while pruning obsolete backups.
+  - **Added** regression tests (`TestSingleZipBackupAndNoRecursiveBackup`) in `Tests/SessionTests.vb` covering backup exclusion rules, single-ZIP creation, legacy/obsolete backup pruning across consecutive updates, ZIP rollback, batch script generation, and source verification (2233 passing regression assertions).
+
 ## [1.6.16-beta] - 2026-12-23
 
 ### Pre-release / Beta — Portable WhatsApp Roaming (Mode 2), WhatsApp-First Export, Windows Shutdown Hold & 1-Second Network Retry
