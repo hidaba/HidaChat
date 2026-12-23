@@ -5,6 +5,16 @@
 
 ---
 
+## [1.6.14-beta] - 2026-12-23
+
+### Pre-release / Beta — Resilienza Sessione WhatsApp, Pre-Sync di Rete Pre-Browser e Shutdown Windows Sicuro
+- **Persistenza Sessione WhatsApp e Hardening Shutdown (`SessionRecoveryPolicy.vb`, `AppAccounts.vb`, `AccountManager.vb`, `MainWindow.xaml.vb`, `Application.xaml.vb`, `StorageIntegrityService.vb`, `Localization.vb`, `Constants.vb`, `Tests/SessionTests.vb` — TASK-0140)**:
+  - **Aggiunto** `PreSyncAllNetworkProfilesBeforeBrowserStartAsync` (`AccountManager.vb`) e `PrepareNetworkStagingBeforeBrowserStartAsync` (`AppAccounts.vb`), invocati in `MainWindow.PopulateWebViews` prima della creazione del `CoreWebView2Environment` condiviso, eliminando gli errori `Access is denied` / `.sync_stale` durante `COLD_IMPORT` dal 2° account in poi (come WhatsApp) una volta avviato `msedgewebview2.exe`.
+  - **Corretto** il flusso di chiusura durante spegnimento/disconnessione Windows (`Application.OnSessionEnding`, `MainWindow.PrepareForShutdown`, `MainWindow.ShutdownCoreAsync`): eseguito il marshaling di `DispatcherFrame.Continue = False` sul `Dispatcher` UI tramite `Dispatcher.BeginInvoke` (evitando blocchi di 10 secondi), registrato Win32 `ShutdownBlockReasonCreate` / `ShutdownBlockReasonDestroy`, evitata la creazione di `ShutdownProgressDialog` durante `WM_QUERYENDSESSION` e limitato il timeout di attesa uscita WebView2 a 4 secondi entro il budget di shutdown di Windows.
+  - **Corretto** il wipe automatico distruttivo di `IndexedDB` per WhatsApp Web (`SessionRecoveryPolicy.RequiresIndexedDbForSession`, `ShouldAutoWipeIndexedDb`, `AppAccounts.vb`, `StorageIntegrityService.vb`): i controlli di corruzione a freddo non cancellano più automaticamente `IndexedDB` di WhatsApp prima del recovery nativo LevelDB di Chromium, gli errori di corruzione a runtime richiedono conferma esplicita all'utente (in tutte e 5 le lingue supportate) prima di azzerare le chiavi di sessione WhatsApp e i ripristini a freddo per le altre piattaforme agiscono solo su `specificDbs`.
+  - **Aggiunto** `whatsapp_storage_recovery_confirm_title`, `whatsapp_storage_recovery_confirm_msg` e `shutdown_block_reason` in tutti e 5 i dizionari linguistici (`en`, `it`, `fr`, `es`, `de`) in `Localization.vb`.
+  - **Aggiunto** test di regressione (`TestWhatsAppSessionResilienceAndPreSync`) in `Tests/SessionTests.vb` su gating del pre-sync, protezione `IndexedDB` di WhatsApp, limiti di timeout in shutdown, parità di localizzazione su 5 lingue e verifica sorgente (2133 asserzioni di regressione superate).
+
 ## [1.6.13-beta] - 2026-12-20
 
 ### Pre-release / Beta — Risoluzione Ottimizzata dell'Eseguibile Estratto OTA

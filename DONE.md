@@ -3,6 +3,17 @@
 [![English](https://img.shields.io/badge/Language-English-blue.svg)](DONE.md)
 [![Italiano](https://img.shields.io/badge/Lingua-Italiano-green.svg)](DONE.it.md)
 
+## 2026-12-23
+
+- [x] **TASK-0140** [High] Prevent WhatsApp session loss after abnormal shutdown, Windows power-off, and multi-PC network staging sync
+  - Result:
+    - Added `ShouldPreSyncBeforeSharedEnvironment`, `RequiresIndexedDbForSession`, `ShouldAutoWipeIndexedDb`, and `GetShutdownWaitTimeoutMs` in `SessionRecoveryPolicy.vb`.
+    - Added `PreSyncAllNetworkProfilesBeforeBrowserStartAsync` (`AccountManager.vb`) and `PrepareNetworkStagingBeforeBrowserStartAsync` (`AppAccounts.vb`), invoked in `MainWindow.PopulateWebViews` before creating the shared `CoreWebView2Environment` so `COLD_IMPORT` completes for all accounts before `msedgewebview2.exe` locks `NetworkProfiles\EBWebView\*`.
+    - Hardened Windows session-ending shutdown (`Application.OnSessionEnding`, `MainWindow.PrepareForShutdown`, `MainWindow.ShutdownCoreAsync`): marshaled `DispatcherFrame.Continue = False` via `Dispatcher.BeginInvoke`, registered Win32 `ShutdownBlockReasonCreate`/`ShutdownBlockReasonDestroy`, skipped `ShutdownProgressDialog` creation during `WM_QUERYENDSESSION`, and bounded browser exit wait to 4000ms on OS shutdown.
+    - Protected WhatsApp `IndexedDB` in `AppAccounts.vb` and `StorageIntegrityService.vb` from silent automatic wiping at startup and runtime, prompting the user explicitly (with 5-language localization in `Localization.vb`) before resetting WhatsApp local storage and passing `specificDbs` for non-WhatsApp cold recovery.
+    - Added `TestWhatsAppSessionResilienceAndPreSync` in `Tests/SessionTests.vb` verifying all policies, 5-language localization parity, and source-level invariants.
+  - Verification: Passed `dotnet build WhatsAppVB\HidaChat.vbproj --nologo` (0 warnings, 0 errors) and `Tests/HidaChat.SessionTests.vbproj` (2133 passing regression assertions).
+
 ## 2026-12-20
 
 - [x] **TASK-0120** [Low] Residual Directory.GetFiles and unused Directory.GetDirectories enumeration in tempDir

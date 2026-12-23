@@ -3,6 +3,17 @@
 [![Italiano](https://img.shields.io/badge/Lingua-Italiano-green.svg)](DONE.it.md)
 [![English](https://img.shields.io/badge/Language-English-blue.svg)](DONE.md)
 
+## 2026-12-23
+
+- [x] **TASK-0140** [Alta] Prevenire la perdita della sessione WhatsApp dopo chiusura anomala, spegnimento Windows e sincronizzazione staging di rete multi-PC
+  - Risultato:
+    - Aggiunti `ShouldPreSyncBeforeSharedEnvironment`, `RequiresIndexedDbForSession`, `ShouldAutoWipeIndexedDb` e `GetShutdownWaitTimeoutMs` in `SessionRecoveryPolicy.vb`.
+    - Aggiunti `PreSyncAllNetworkProfilesBeforeBrowserStartAsync` (`AccountManager.vb`) e `PrepareNetworkStagingBeforeBrowserStartAsync` (`AppAccounts.vb`), invocati in `MainWindow.PopulateWebViews` prima della creazione del `CoreWebView2Environment` condiviso in modo che `COLD_IMPORT` completi per tutti gli account prima che `msedgewebview2.exe` blocchi `NetworkProfiles\EBWebView\*`.
+    - Rafforzata la chiusura su spegnimento/disconnessione Windows (`Application.OnSessionEnding`, `MainWindow.PrepareForShutdown`, `MainWindow.ShutdownCoreAsync`): eseguito il marshaling di `DispatcherFrame.Continue = False` tramite `Dispatcher.BeginInvoke`, registrato Win32 `ShutdownBlockReasonCreate`/`ShutdownBlockReasonDestroy`, evitata la creazione di `ShutdownProgressDialog` durante `WM_QUERYENDSESSION` e limitata l'attesa di uscita browser a 4000ms allo spegnimento del SO.
+    - Protetto `IndexedDB` di WhatsApp in `AppAccounts.vb` e `StorageIntegrityService.vb` dalla cancellazione automatica silenziosa all'avvio e a runtime, richiedendo conferma esplicita all'utente (con localizzazione in 5 lingue in `Localization.vb`) prima di azzerare lo storage locale di WhatsApp e passando `specificDbs` per il ripristino a freddo delle altre piattaforme.
+    - Aggiunto `TestWhatsAppSessionResilienceAndPreSync` in `Tests/SessionTests.vb` per verificare tutte le policy, la parità di localizzazione su 5 lingue e gli invarianti sorgenti.
+  - Verifica: Superati `dotnet build WhatsAppVB\HidaChat.vbproj --nologo` (0 avvisi, 0 errori) e `Tests/HidaChat.SessionTests.vbproj` (2133 asserzioni di regressione superate).
+
 ## 2026-12-20
 
 - [x] **TASK-0120** [Bassa] Chiamata residua Directory.GetFiles ed enumerazione Directory.GetDirectories non utilizzata in tempDir

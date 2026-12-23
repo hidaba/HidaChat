@@ -491,6 +491,7 @@ Module SessionTests
             TestAccountRenameAndRemovalSafety()
             TestUpdateCheckerDialogLocalization()
             TestExtractedUpdaterExecutableResolution()
+            TestWhatsAppSessionResilienceAndPreSync()
         Finally
             NetworkProfileSync.ReleaseSessionLock("unit")
             Directory.Delete(testRoot, recursive:=True)
@@ -4583,5 +4584,86 @@ Module SessionTests
             Catch
             End Try
         End Try
+    End Sub
+
+    Private Sub TestWhatsAppSessionResilienceAndPreSync()
+        ' TASK-0140: Verify pre-sync gating, WhatsApp IndexedDB protection, Windows shutdown budget, and 5-language parity.
+        Check(SessionRecoveryPolicy.ShouldPreSyncBeforeSharedEnvironment(True, True, False),
+              "Pre-sync must run on network share with staging enabled before shared environment is created")
+        Check(Not SessionRecoveryPolicy.ShouldPreSyncBeforeSharedEnvironment(True, True, True),
+              "Pre-sync must NOT run after shared CoreWebView2Environment is already created")
+        Check(Not SessionRecoveryPolicy.ShouldPreSyncBeforeSharedEnvironment(False, True, False),
+              "Pre-sync must NOT run on local disk")
+        Check(Not SessionRecoveryPolicy.ShouldPreSyncBeforeSharedEnvironment(True, False, False),
+              "Pre-sync must NOT run when network profile staging is disabled")
+
+        Check(SessionRecoveryPolicy.RequiresIndexedDbForSession(ChatPlatform.WhatsApp),
+              "WhatsApp Web requires IndexedDB for Signal/Multi-Device login session")
+        Check(Not SessionRecoveryPolicy.ShouldAutoWipeIndexedDb(ChatPlatform.WhatsApp),
+              "WhatsApp Web IndexedDB must NEVER be auto-wiped without explicit user confirmation")
+
+        For Each nonWaPlatform In {ChatPlatform.Telegram, ChatPlatform.Discord, ChatPlatform.OpenClaw, ChatPlatform.Hermes}
+            Check(Not SessionRecoveryPolicy.RequiresIndexedDbForSession(nonWaPlatform),
+                  $"{nonWaPlatform} does not depend on IndexedDB for login session")
+            Check(SessionRecoveryPolicy.ShouldAutoWipeIndexedDb(nonWaPlatform),
+                  $"{nonWaPlatform} allows automatic IndexedDB corruption recovery")
+        Next
+
+        Check(SessionRecoveryPolicy.GetShutdownWaitTimeoutMs(isSessionEnding:=True) <= 4500 AndAlso
+              SessionRecoveryPolicy.GetShutdownWaitTimeoutMs(isSessionEnding:=True) >= 2000,
+              "Session-ending shutdown wait timeout stays within Windows 5-second budget")
+        Check(SessionRecoveryPolicy.GetShutdownWaitTimeoutMs(isSessionEnding:=False) = 10000,
+              "Normal exit shutdown wait timeout remains 10000ms")
+
+        ' Verify 5-language localization parity for new TASK-0140 keys
+        Dim langs = {"en", "it", "fr", "es", "de"}
+        Dim titles As New HashSet(Of String)(StringComparer.Ordinal)
+        Dim reasons As New HashSet(Of String)(StringComparer.Ordinal)
+        Dim sampleArgs As New Dictionary(Of String, String) From {
+            {"account", "hidaba"},
+            {"platform", "WhatsApp"}
+        }
+        For Each lang In langs
+            Dim loc = AppLocalizations.CreateForLanguage(lang)
+            Dim t = loc.Get("whatsapp_storage_recovery_confirm_title", sampleArgs)
+            Dim m = loc.Get("whatsapp_storage_recovery_confirm_msg", sampleArgs)
+            Dim r = loc.Get("shutdown_block_reason")
+            Check(Not String.IsNullOrWhiteSpace(t) AndAlso t <> "whatsapp_storage_recovery_confirm_title",
+                  $"[{lang}] whatsapp_storage_recovery_confirm_title resolved")
+            Check(Not String.IsNullOrWhiteSpace(m) AndAlso m.Contains("hidaba") AndAlso m.Contains("WhatsApp"),
+                  $"[{lang}] whatsapp_storage_recovery_confirm_msg interpolated account and platform")
+            Check(Not String.IsNullOrWhiteSpace(r) AndAlso r <> "shutdown_block_reason",
+                  $"[{lang}] shutdown_block_reason resolved")
+            titles.Add(t)
+            reasons.Add(r)
+        Next
+        Check(titles.Count = 5, "whatsapp_storage_recovery_confirm_title has 5 distinct translations")
+        Check(reasons.Count = 5, "shutdown_block_reason has 5 distinct translations")
+
+        ' Source-level verification of startup pre-sync order and Windows shutdown hardening
+        Dim mainWinPath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "MainWindow.xaml.vb"))
+        If File.Exists(mainWinPath) Then
+            Dim mainSrc = File.ReadAllText(mainWinPath)
+            Dim preSyncIdx = mainSrc.IndexOf("PreSyncAllNetworkProfilesBeforeBrowserStartAsync", StringComparison.Ordinal)
+            Dim ensureActiveIdx = mainSrc.IndexOf("Await EnsureWebViewAsync(activeAccount)", StringComparison.Ordinal)
+            Check(preSyncIdx > 0 AndAlso ensureActiveIdx > 0 AndAlso preSyncIdx < ensureActiveIdx,
+                  "MainWindow.PopulateWebViews runs PreSyncAllNetworkProfilesBeforeBrowserStartAsync BEFORE EnsureWebViewAsync(activeAccount)")
+            Check(mainSrc.Contains("ShutdownBlockReasonCreate", StringComparison.Ordinal) AndAlso
+                  mainSrc.Contains("ShutdownBlockReasonDestroy", StringComparison.Ordinal),
+                  "MainWindow.PrepareForShutdown registers and destroys Win32 ShutdownBlockReason")
+            Check(mainSrc.Contains("Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Send, Sub() frame.Continue = False)", StringComparison.Ordinal),
+                  "MainWindow.PrepareForShutdown marshals DispatcherFrame termination onto the UI Dispatcher")
+            Check(mainSrc.Contains("If Not isSessionEnding Then", StringComparison.Ordinal),
+                  "MainWindow.ShutdownCoreAsync skips ShutdownProgressDialog during Windows session ending")
+        End If
+
+        Dim appAccPath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "AppAccounts.vb"))
+        If File.Exists(appAccPath) Then
+            Dim accSrc = File.ReadAllText(appAccPath)
+            Check(accSrc.Contains("SessionRecoveryPolicy.ShouldAutoWipeIndexedDb(PlatformType)", StringComparison.Ordinal),
+                  "AppAccounts guards both cold and runtime IndexedDB recovery with SessionRecoveryPolicy.ShouldAutoWipeIndexedDb")
+            Check(accSrc.Contains("PromptProtectedStorageRecoveryAsync", StringComparison.Ordinal),
+                  "AppAccounts prompts the user explicitly before wiping protected WhatsApp IndexedDB")
+        End If
     End Sub
 End Module

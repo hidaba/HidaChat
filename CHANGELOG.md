@@ -5,6 +5,16 @@
 
 ---
 
+## [1.6.14-beta] - 2026-12-23
+
+### Pre-release / Beta — WhatsApp Session Resilience, Pre-Browser Network Sync & Safe Windows Shutdown
+- **WhatsApp Session Persistence & Shutdown Hardening (`SessionRecoveryPolicy.vb`, `AppAccounts.vb`, `AccountManager.vb`, `MainWindow.xaml.vb`, `Application.xaml.vb`, `StorageIntegrityService.vb`, `Localization.vb`, `Constants.vb`, `Tests/SessionTests.vb` — TASK-0140)**:
+  - **Added** `PreSyncAllNetworkProfilesBeforeBrowserStartAsync` (`AccountManager.vb`) and `PrepareNetworkStagingBeforeBrowserStartAsync` (`AppAccounts.vb`), invoked in `MainWindow.PopulateWebViews` before creating the shared `CoreWebView2Environment`, eliminating `Access is denied` / `.sync_stale` failures during `COLD_IMPORT` on the 2nd+ account (such as WhatsApp) once `msedgewebview2.exe` starts.
+  - **Fixed** Windows shutdown / logoff handling (`Application.OnSessionEnding`, `MainWindow.PrepareForShutdown`, `MainWindow.ShutdownCoreAsync`): marshaled `DispatcherFrame.Continue = False` onto the UI `Dispatcher` via `Dispatcher.BeginInvoke` (preventing 10-second hangs), registered Win32 `ShutdownBlockReasonCreate` / `ShutdownBlockReasonDestroy`, skipped creating `ShutdownProgressDialog` during `WM_QUERYENDSESSION`, and bounded WebView2 exit wait timeout to 4 seconds within Windows' shutdown budget.
+  - **Fixed** destructive automatic `IndexedDB` wiping for WhatsApp Web (`SessionRecoveryPolicy.RequiresIndexedDbForSession`, `ShouldAutoWipeIndexedDb`, `AppAccounts.vb`, `StorageIntegrityService.vb`): cold corruption checks no longer auto-delete WhatsApp `IndexedDB` before Chromium's native LevelDB recovery runs, runtime corruption errors prompt the user explicitly (across all 5 supported languages) before clearing WhatsApp session keys, and cold repairs for non-WhatsApp platforms target only `specificDbs`.
+  - **Added** `whatsapp_storage_recovery_confirm_title`, `whatsapp_storage_recovery_confirm_msg`, and `shutdown_block_reason` across all 5 language dictionaries (`en`, `it`, `fr`, `es`, `de`) in `Localization.vb`.
+  - **Added** regression tests (`TestWhatsAppSessionResilienceAndPreSync`) in `Tests/SessionTests.vb` covering pre-sync gating, WhatsApp `IndexedDB` protection, shutdown timeout bounds, 5-language localization parity, and source-level verification (2133 passing regression assertions).
+
 ## [1.6.13-beta] - 2026-12-20
 
 ### Pre-release / Beta — Optimized OTA Extracted Executable Resolution

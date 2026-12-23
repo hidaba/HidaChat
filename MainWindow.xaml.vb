@@ -81,6 +81,14 @@ Public Class MainWindow
     Private Shared Function SendMessage(hWnd As IntPtr, msg As Integer, wParam As IntPtr, lParam As IntPtr) As IntPtr
     End Function
 
+    <DllImport("user32.dll", CharSet:=CharSet.Unicode, SetLastError:=True)>
+    Private Shared Function ShutdownBlockReasonCreate(hWnd As IntPtr, <MarshalAs(UnmanagedType.LPWStr)> pwszReason As String) As Boolean
+    End Function
+
+    <DllImport("user32.dll", SetLastError:=True)>
+    Private Shared Function ShutdownBlockReasonDestroy(hWnd As IntPtr) As Boolean
+    End Function
+
     Protected Overrides Sub OnSourceInitialized(e As EventArgs)
         MyBase.OnSourceInitialized(e)
         Dim handle = New WindowInteropHelper(Me).Handle
@@ -317,25 +325,28 @@ Public Class MainWindow
     Private _isShuttingDown As Boolean = False
     Private _shutdownTask As Task(Of Boolean)
 
-    Private Function ShutdownAsync(exportProfiles As Boolean) As Task(Of Boolean)
+    Private Function ShutdownAsync(exportProfiles As Boolean, Optional isSessionEnding As Boolean = False) As Task(Of Boolean)
         If _shutdownTask IsNot Nothing Then Return _shutdownTask
         _isShuttingDown = True
         Me.IsEnabled = False
         _allowExit = True
-        _shutdownTask = ShutdownCoreAsync(exportProfiles)
+        _shutdownTask = ShutdownCoreAsync(exportProfiles, isSessionEnding)
         Return _shutdownTask
     End Function
 
-    Private Async Function ShutdownCoreAsync(exportProfiles As Boolean) As Task(Of Boolean)
+    Private Async Function ShutdownCoreAsync(exportProfiles As Boolean, Optional isSessionEnding As Boolean = False) As Task(Of Boolean)
         Dim progressDlg As ShutdownProgressDialog = Nothing
         Dim loc = _settingsController?.Localizations
+        Dim waitTimeoutMs = SessionRecoveryPolicy.GetShutdownWaitTimeoutMs(isSessionEnding)
 
-        ' Mostra la finestra di avanzamento della chiusura
+        ' Show shutdown progress dialog only on normal user-initiated exit.
+        ' Avoid creating new WPF windows during Windows WM_QUERYENDSESSION / WM_ENDSESSION (TASK-0140).
         Try
             If Dispatcher.CheckAccess() Then
-                progressDlg = New ShutdownProgressDialog(loc)
-                progressDlg.Show()
-                ' Nasconde la finestra principale se visibile
+                If Not isSessionEnding Then
+                    progressDlg = New ShutdownProgressDialog(loc)
+                    progressDlg.Show()
+                End If
                 Me.Hide()
             End If
         Catch ex As Exception
@@ -356,14 +367,14 @@ Public Class MainWindow
             RemoveHandler acc.PropertyChanged, AddressOf OnAccountPropertyChanged
         Next
 
-        ' Fase 1: Chiusura ordinata WebView2 e salvataggio impostazioni/account
-        progressDlg?.UpdateStatus(If(loc IsNot Nothing, loc.Get("shutdown_stage_settings"), "Salvataggio impostazioni e preferenze account..."))
-        Dim closeTask = _accountManager.CloseAllWebViewsAsync()
+        ' Stage 1: Orderly WebView2 shutdown (flushes Chromium LevelDB/IndexedDB cleanly) and settings save.
+        progressDlg?.UpdateStatus(If(loc IsNot Nothing, loc.Get("shutdown_stage_settings"), "Saving settings and account preferences..."))
+        Dim closeTask = _accountManager.CloseAllWebViewsAsync(waitTimeoutMs)
         Dim saveTask = Task.WhenAll(_accountManager.SaveAccountsAsync(force:=True), _settingsController.FlushNowAsync())
-        ' Avvio anticipato dell'arresto Tsnet in parallelo con chiusura WebView2 e salvataggio
-        Dim tsnetTask = TsnetManager.Instance.ShutdownAsync()
+        Dim tsnetTimeoutMs = If(isSessionEnding, 1000, 3000)
+        Dim tsnetTask = TsnetManager.Instance.ShutdownAsync(overallTimeoutMs:=tsnetTimeoutMs)
 
-        progressDlg?.UpdateStatus(If(loc IsNot Nothing, loc.Get("shutdown_stage_webviews"), "Chiusura controllata delle sessioni browser..."))
+        progressDlg?.UpdateStatus(If(loc IsNot Nothing, loc.Get("shutdown_stage_webviews"), "Closing browser sessions safely..."))
         Dim allClosed = Await closeTask
         Try
             Await saveTask
@@ -421,22 +432,58 @@ Public Class MainWindow
         Return allClosed
     End Function
 
-    ''' <summary>Best effort for the synchronous Windows session-ending callback.</summary>
-    Public Sub PrepareForShutdown()
-        Dim pending = ShutdownAsync(exportProfiles:=False)
-        If pending.IsCompleted Then Return
-        Dim frame As New System.Windows.Threading.DispatcherFrame()
-        Dim timer As New System.Windows.Threading.DispatcherTimer With {.Interval = TimeSpan.FromSeconds(10)}
-        AddHandler timer.Tick, Sub()
-            timer.Stop()
-            frame.Continue = False
-        End Sub
-        pending.ContinueWith(Sub(completed) frame.Continue = False)
-        timer.Start()
+    ''' <summary>
+    ''' Synchronous best-effort shutdown bridge for Windows session-ending (WM_QUERYENDSESSION) and window close.
+    ''' Uses Win32 ShutdownBlockReasonCreate during OS shutdown and marshals DispatcherFrame termination onto the UI thread (TASK-0140).
+    ''' </summary>
+    Public Sub PrepareForShutdown(Optional isSessionEnding As Boolean = False)
+        Dim hwnd As IntPtr = IntPtr.Zero
+        Dim blockRegistered As Boolean = False
+        If isSessionEnding Then
+            Try
+                hwnd = New WindowInteropHelper(Me).Handle
+                If hwnd <> IntPtr.Zero Then
+                    Dim loc = _settingsController?.Localizations
+                    Dim reason = If(loc IsNot Nothing,
+                                    loc.Get("shutdown_block_reason"),
+                                    "Closing chat sessions and saving WhatsApp database...")
+                    blockRegistered = ShutdownBlockReasonCreate(hwnd, reason)
+                End If
+            Catch
+            End Try
+        End If
+
         Try
-            System.Windows.Threading.Dispatcher.PushFrame(frame)
+            Dim pending = ShutdownAsync(exportProfiles:=False, isSessionEnding:=isSessionEnding)
+            If pending.IsCompleted Then Return
+
+            Dim waitBudgetMs = SessionRecoveryPolicy.GetShutdownWaitTimeoutMs(isSessionEnding) + 500
+            Dim frame As New System.Windows.Threading.DispatcherFrame()
+            Dim timer As New System.Windows.Threading.DispatcherTimer With {.Interval = TimeSpan.FromMilliseconds(waitBudgetMs)}
+            AddHandler timer.Tick, Sub()
+                timer.Stop()
+                frame.Continue = False
+            End Sub
+            pending.ContinueWith(Sub(completed)
+                Try
+                    Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Send, Sub() frame.Continue = False)
+                Catch
+                    frame.Continue = False
+                End Try
+            End Sub, TaskScheduler.Default)
+            timer.Start()
+            Try
+                System.Windows.Threading.Dispatcher.PushFrame(frame)
+            Finally
+                timer.Stop()
+            End Try
         Finally
-            timer.Stop()
+            If blockRegistered AndAlso hwnd <> IntPtr.Zero Then
+                Try
+                    ShutdownBlockReasonDestroy(hwnd)
+                Catch
+                End Try
+            End If
         End Try
     End Sub
 
@@ -601,6 +648,10 @@ Public Class MainWindow
                 End If
                 _accountManager.CurrentAccount = activeAccount
             End If
+
+            ' 1b. Pre-sync all network staging profiles BEFORE the shared CoreWebView2Environment starts
+            ' msedgewebview2.exe so profile folders are never locked during COLD_IMPORT (TASK-0140).
+            Await _accountManager.PreSyncAllNetworkProfilesBeforeBrowserStartAsync(_settingsController)
 
             ' 2. Carica e mostra con massima priorità l'account selezionato
             If activeAccount IsNot Nothing Then

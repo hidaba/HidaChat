@@ -973,6 +973,7 @@ Public Class AppAccounts
     Private _environmentCreationStarted As Boolean
     Private _profilePath As String
     Private _usesNetworkStaging As Boolean
+    Private _networkStagingPreSynced As Boolean
     Private _recoveryQueued As Boolean
     Private _lastRendererReloadUtc As DateTime = DateTime.MinValue
 
@@ -1095,6 +1096,46 @@ Public Class AppAccounts
     End Property
 
     ''' <summary>
+    ''' Acquires the network session lease and refreshes local staging from the network master
+    ''' BEFORE the shared CoreWebView2Environment is created and msedgewebview2.exe locks profile folders (TASK-0140).
+    ''' </summary>
+    Public Async Function PrepareNetworkStagingBeforeBrowserStartAsync(settings As SettingsController) As Task(Of Boolean)
+        Dim enableStaging = (settings Is Nothing OrElse settings.EnableNetworkProfileStaging)
+        If Not SessionRecoveryPolicy.ShouldPreSyncBeforeSharedEnvironment(
+            NetworkProfileSync.IsRunningOnNetwork,
+            enableStaging,
+            _sharedEnvironment IsNot Nothing) Then
+            Return True
+        End If
+
+        _usesNetworkStaging = True
+        Dim stagingDir = NetworkProfileSync.GetLocalStagingProfileDir(Id)
+        _profilePath = stagingDir
+
+        Dim conflict = NetworkProfileSync.AcquireSessionLock(Id)
+        If Not String.IsNullOrEmpty(conflict) Then
+            AppLogger.LogSync($"[PRE_SYNC_LOCK_CONFLICT] account={Id}: {conflict}")
+            Return False
+        End If
+
+        Dim importOk = Await NetworkProfileSync.SyncMasterToLocalStagingAsync(Id)
+        If importOk Then
+            _networkStagingPreSynced = True
+            AppLogger.LogSync($"[PRE_SYNC_READY] account={Id}; staging refreshed before shared WebView2 start.")
+            Return True
+        End If
+
+        If ColdProfileCopy.HasData(stagingDir) Then
+            _networkStagingPreSynced = True
+            AppLogger.LogApp($"[PRE_SYNC_FALLBACK] account={Id}; network import failed before browser start, retaining existing local staging.")
+            Return True
+        End If
+
+        AppLogger.LogSync($"[PRE_SYNC_FAILED] account={Id}; master import failed and local staging is empty.")
+        Return False
+    End Function
+
+    ''' <summary>
     ''' Configura l'ambiente isolato della WebView2, inietta gli script JavaScript per l'intercettazione delle notifiche e traduzioni,
     ''' e naviga verso la pagina della piattaforma di messaggistica (WhatsApp Web o Telegram Web).
     ''' </summary>
@@ -1135,12 +1176,14 @@ Public Class AppAccounts
             Dim conflict = NetworkProfileSync.AcquireSessionLock(Id)
             If Not String.IsNullOrEmpty(conflict) Then Throw New IOException(conflict)
             profileDir = NetworkProfileSync.GetLocalStagingProfileDir(Id)
-            Dim importOk = Await NetworkProfileSync.SyncMasterToLocalStagingAsync(Id)
-            If Not importOk Then
-                If ColdProfileCopy.HasData(profileDir) Then
-                    AppLogger.LogApp($"[STAGING_FALLBACK] account={Id}; network import failed but valid local staging exists; proceeding.")
-                Else
-                    Throw New IOException("Profile import failed. Existing data were not reset; initialization stopped.")
+            If Not _networkStagingPreSynced Then
+                Dim importOk = Await NetworkProfileSync.SyncMasterToLocalStagingAsync(Id)
+                If Not importOk Then
+                    If ColdProfileCopy.HasData(profileDir) Then
+                        AppLogger.LogApp($"[STAGING_FALLBACK] account={Id}; network import failed but valid local staging exists; proceeding.")
+                    Else
+                        Throw New IOException("Profile import failed. Existing data were not reset; initialization stopped.")
+                    End If
                 End If
             End If
         End If
@@ -1150,12 +1193,18 @@ Public Class AppAccounts
         AppLogger.LogApp($"[PROFILE_OPEN] account={Id}, profileName={safeProfileName}, requested={profileDir}, staging={_usesNetworkStaging}")
         ' No automatic cache deletion or orphan substitution when reopening a profile.
 
-        ' Controllo preventivo dell'integrità strutturale dello storage IndexedDB a freddo (TODO #76)
+        ' Cold structural check of IndexedDB before WebView2 starts (TODO #76, TASK-0140).
+        ' Never auto-wipe IndexedDB for platforms whose login session lives inside IndexedDB (WhatsApp Web):
+        ' allow Chromium/LevelDB to perform native WAL recovery instead of destroying Signal keys.
         Dim corruptionCheck = StorageIntegrityService.CheckIndexedDbCorruption(profileDir)
         If corruptionCheck.IsCorrupted Then
-            AppLogger.LogApp($"[PREVENTIVE_CORRUPTION_DETECTED] account={Id}, name={Name}, reason={corruptionCheck.Reason}")
-            Dim ownerWin = Application.Current?.Windows.OfType(Of MainWindow)().FirstOrDefault()
-            Await StorageIntegrityService.PerformStorageRecoveryWithDialogAsync(Me, settings?.Localizations, ownerWin)
+            If SessionRecoveryPolicy.ShouldAutoWipeIndexedDb(PlatformType) Then
+                AppLogger.LogApp($"[PREVENTIVE_CORRUPTION_DETECTED] account={Id}, name={Name}, platform={Platform}, reason={corruptionCheck.Reason}")
+                Dim ownerWin = Application.Current?.Windows.OfType(Of MainWindow)().FirstOrDefault()
+                Await StorageIntegrityService.PerformStorageRecoveryWithDialogAsync(Me, settings?.Localizations, ownerWin, corruptionCheck.CorruptedDatabases)
+            Else
+                AppLogger.LogApp($"[PREVENTIVE_CORRUPTION_SKIPPED_PROTECTED] account={Id}, name={Name}, platform={Platform}, reason={corruptionCheck.Reason}; preserving IndexedDB for native Chromium recovery.")
+            End If
         End If
 
         Try
@@ -1887,8 +1936,13 @@ Public Class AppAccounts
             If subType = "INDEXEDDB_CORRUPTED" OrElse
                detailsText.IndexOf("Data lost due to missing file", StringComparison.OrdinalIgnoreCase) >= 0 OrElse
                detailsText.IndexOf("irrecoverable", StringComparison.OrdinalIgnoreCase) >= 0 Then
-                AppLogger.LogApp($"[INDEXEDDB_CORRUPTION_DETECTED] account={Id}, name={Name}; triggering automatic storage recovery.")
-                Await RecoverFromCorruptedStorageAsync(showProgressDialog:=True, loc:=_settings?.Localizations)
+                If SessionRecoveryPolicy.ShouldAutoWipeIndexedDb(PlatformType) Then
+                    AppLogger.LogApp($"[INDEXEDDB_CORRUPTION_DETECTED] account={Id}, name={Name}, platform={Platform}; triggering automatic storage recovery.")
+                    Await RecoverFromCorruptedStorageAsync(showProgressDialog:=True, loc:=_settings?.Localizations)
+                Else
+                    AppLogger.LogApp($"[INDEXEDDB_CORRUPTION_PROTECTED] account={Id}, name={Name}, platform={Platform}; automatic IndexedDB wipe suppressed to protect WhatsApp session; prompting user.")
+                    Await PromptProtectedStorageRecoveryAsync(_settings?.Localizations)
+                End If
             ElseIf subType = "POPUP_ERROR_DETECTED" Then
                 AppLogger.Log("whatsapp_errors.log", "POPUP_ERROR", $"[ACCOUNT: {Id} - {Name}] ERRORE DIALOG WHATSAPP: {detailsText}")
             ElseIf subType = "INDEXEDDB_DELETE_ATTEMPT" Then
@@ -2514,6 +2568,60 @@ Public Class AppAccounts
     End Function
 
     Private _lastStorageRecoveryUtc As DateTime = DateTime.MinValue
+    Private _isStorageRecoveryPromptOpen As Boolean = False
+
+    ''' <summary>
+    ''' Prompts the user for explicit confirmation before resetting IndexedDB on session-sensitive platforms (WhatsApp Web),
+    ''' where clearing IndexedDB revokes the linked device and requires scanning the QR code again (TASK-0140).
+    ''' </summary>
+    Private Async Function PromptProtectedStorageRecoveryAsync(Optional loc As AppLocalizations = Nothing) As Task
+        If _isDisposed OrElse _stopRequested OrElse _isStorageRecoveryPromptOpen Then Return
+        If DateTime.UtcNow - _lastStorageRecoveryUtc < TimeSpan.FromSeconds(60) Then
+            AppLogger.LogApp($"[STORAGE_RECOVERY_PROMPT_RATE_LIMIT] account={Id}; prompt throttled.")
+            Return
+        End If
+
+        _isStorageRecoveryPromptOpen = True
+        _lastStorageRecoveryUtc = DateTime.UtcNow
+        Try
+            Dim effectiveLoc = If(loc, _settings?.Localizations)
+            Dim userConfirmed As Boolean = False
+
+            If Application.Current IsNot Nothing Then
+                Await Application.Current.Dispatcher.InvokeAsync(Sub()
+                    Dim args As New Dictionary(Of String, String) From {
+                        {"account", Name},
+                        {"platform", Platform}
+                    }
+                    Dim title = If(effectiveLoc IsNot Nothing,
+                                   effectiveLoc.Get("whatsapp_storage_recovery_confirm_title", args),
+                                   "WhatsApp Storage Issue Detected")
+                    Dim msg = If(effectiveLoc IsNot Nothing,
+                                 effectiveLoc.Get("whatsapp_storage_recovery_confirm_msg", args),
+                                 $"HidaChat detected a local database error for '{Name}' ({Platform})." & vbCrLf & vbCrLf &
+                                 "Resetting IndexedDB will clear local WhatsApp session keys and require scanning the QR code again." & vbCrLf & vbCrLf &
+                                 "Do you want to reset the local database now? Choose No to keep your current session data intact.")
+                    Dim ownerWin = Application.Current.Windows.OfType(Of MainWindow)().FirstOrDefault(Function(w) w.IsVisible)
+                    Dim res = If(ownerWin IsNot Nothing,
+                                 MessageBox.Show(ownerWin, msg, title, MessageBoxButton.YesNo, MessageBoxImage.Warning),
+                                 MessageBox.Show(msg, title, MessageBoxButton.YesNo, MessageBoxImage.Warning))
+                    userConfirmed = (res = MessageBoxResult.Yes)
+                End Sub)
+            End If
+
+            If userConfirmed Then
+                AppLogger.LogApp($"[STORAGE_RECOVERY_USER_CONFIRMED] account={Id}, name={Name}; user approved IndexedDB reset.")
+                _lastStorageRecoveryUtc = DateTime.MinValue
+                Await RecoverFromCorruptedStorageAsync(showProgressDialog:=True, loc:=effectiveLoc)
+            Else
+                AppLogger.LogApp($"[STORAGE_RECOVERY_USER_DECLINED] account={Id}, name={Name}; session data preserved.")
+            End If
+        Catch ex As Exception
+            AppLogger.LogApp($"[STORAGE_RECOVERY_PROMPT_ERROR] account={Id}: {ex.Message}")
+        Finally
+            _isStorageRecoveryPromptOpen = False
+        End Try
+    End Function
 
     ''' <summary>
     ''' Ripristina automaticamente lo storage IndexedDB e i Service Worker in caso di corruzione irreversibile 
@@ -2755,6 +2863,7 @@ Public Class AppAccounts
 
             ' The network lease is released only by the owner after confirmed browser exit/export.
             _isCrashed = False
+            _networkStagingPreSynced = False
             ActiveNotificationIds.Clear()
         Catch ex As Exception
             Debug.WriteLine($"Error disposing AppAccounts: {ex.Message}")

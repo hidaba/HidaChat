@@ -785,15 +785,44 @@ Public Class AccountManager
     End Function
 
     ''' <summary>
-    ''' Sincronizza tutti i profili locali verso la cartella master su disco di rete e, se non periodico, rilascia i lock (TODO #73).
+    ''' Pre-synchronizes all account profiles from the network master into local staging
+    ''' BEFORE the shared CoreWebView2Environment is created and msedgewebview2.exe locks profile folders (TASK-0140).
     ''' </summary>
-    Public Async Function CloseAllWebViewsAsync() As Task(Of Boolean)
-        Dim activeLifetime = _accounts.Select(Function(a) a.BrowserLifetime).FirstOrDefault(Function(l) l IsNot Nothing)
-        Dim results = Await Task.WhenAll(_accounts.Select(Function(acc) acc.CloseWebViewAsync()).ToArray())
-        If activeLifetime IsNot Nothing Then
-            Await activeLifetime.WaitForExitAsync(10000)
+    Public Async Function PreSyncAllNetworkProfilesBeforeBrowserStartAsync(settings As SettingsController) As Task
+        Dim enableStaging = (settings Is Nothing OrElse settings.EnableNetworkProfileStaging)
+        If Not SessionRecoveryPolicy.ShouldPreSyncBeforeSharedEnvironment(
+            NetworkProfileSync.IsRunningOnNetwork,
+            enableStaging,
+            AppAccounts.SharedEnvironment IsNot Nothing) Then
+            Return
         End If
-        Return results.All(Function(closed) closed)
+
+        Dim snapshot = _accounts.ToList()
+        If snapshot.Count = 0 Then Return
+
+        AppLogger.LogSync($"[PRE_SYNC_BATCH_START] Pre-syncing {snapshot.Count} account(s) before shared WebView2 environment creation.")
+        For Each acc In snapshot
+            If acc Is Nothing Then Continue For
+            Try
+                Await acc.PrepareNetworkStagingBeforeBrowserStartAsync(settings)
+            Catch ex As Exception
+                AppLogger.LogSync($"[PRE_SYNC_ACCOUNT_ERROR] account={acc.Id}: {ex.Message}")
+            End Try
+        Next
+        AppLogger.LogSync("[PRE_SYNC_BATCH_COMPLETE] All eligible profiles processed before WebView2 start.")
+    End Function
+
+    ''' <summary>
+    ''' Closes all WebView2 controls and waits for the shared browser process group to exit (TODO #73, TASK-0140).
+    ''' </summary>
+    Public Async Function CloseAllWebViewsAsync(Optional browserExitTimeoutMs As Integer = 10000) As Task(Of Boolean)
+        Dim activeLifetime = _accounts.Select(Function(a) a.BrowserLifetime).FirstOrDefault(Function(l) l IsNot Nothing)
+        Dim results = Await Task.WhenAll(_accounts.Select(Function(acc) acc.CloseWebViewAsync(browserExitTimeoutMs)).ToArray())
+        Dim browserExited As Boolean = True
+        If activeLifetime IsNot Nothing Then
+            browserExited = Await activeLifetime.WaitForExitAsync(browserExitTimeoutMs)
+        End If
+        Return results.All(Function(closed) closed) AndAlso browserExited
     End Function
 
     Public Async Function SyncAllProfilesToNetworkAsync(Optional isPeriodic As Boolean = False) As Task

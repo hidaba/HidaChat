@@ -162,9 +162,10 @@ Public Class StorageIntegrityService
     End Function
 
     ''' <summary>
-    ''' Esegue la procedura completa di ripristino con visualizzazione della finestra di avanzamento con ProgressBar (TODO #76).
+    ''' Executes the storage recovery workflow with a progress dialog (TODO #76, TASK-0140).
+    ''' Passes specific corrupted database paths when repairing cold profiles to avoid wiping healthy databases.
     ''' </summary>
-    Public Shared Async Function PerformStorageRecoveryWithDialogAsync(acc As AppAccounts, loc As AppLocalizations, Optional ownerWindow As Window = Nothing) As Task(Of Boolean)
+    Public Shared Async Function PerformStorageRecoveryWithDialogAsync(acc As AppAccounts, loc As AppLocalizations, Optional ownerWindow As Window = Nothing, Optional specificDbs As List(Of String) = Nothing) As Task(Of Boolean)
         If acc Is Nothing Then Return False
 
         Dim dialog As StorageRecoveryProgressDialog = Nothing
@@ -194,12 +195,12 @@ Public Class StorageIntegrityService
                                 CoreWebView2BrowsingDataKinds.CacheStorage
                 Await acc.WebView.CoreWebView2.Profile.ClearBrowsingDataAsync(dataKinds)
             Else
-                ' Ripristino a freddo su filesystem
+                ' Cold filesystem recovery
                 Dim profPath = acc.ProfilePath
                 If String.IsNullOrWhiteSpace(profPath) Then
                     profPath = NetworkProfileSync.GetEffectiveProfileDir(acc.Id, enableStaging:=True)
                 End If
-                Await RepairCorruptedIndexedDbStorageAsync(profPath)
+                Await RepairCorruptedIndexedDbStorageAsync(profPath, specificDbs:=specificDbs)
             End If
 
             dialog?.UpdateStatus(If(loc IsNot Nothing, loc.Get("storage_recovery_stage_reloading", args), "Ricaricamento vista web e inizializzazione database pulito..."))

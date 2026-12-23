@@ -276,7 +276,7 @@ Class Application
         Try
             Dim mainWin = TryCast(MainWindow, MainWindow)
             If mainWin IsNot Nothing Then
-                mainWin.PrepareForShutdown()
+                mainWin.PrepareForShutdown(isSessionEnding:=True)
             End If
         Catch ex As Exception
             Debug.WriteLine($"OnSessionEnding error: {ex.Message}")
