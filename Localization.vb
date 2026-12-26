@@ -2229,9 +2229,13 @@ Public Class AppLocalizations
 End Class
 
 ''' <summary>
-''' Rappresenta le informazioni di una lingua supportata nell'interfaccia (Nome visualizzato e Codice ISO).
+''' Represents a supported UI language (display name and ISO code).
 ''' </summary>
 Public Class LanguageInfo
     Public Property Name As String
     Public Property Code As String
+
+    Public Overrides Function ToString() As String
+        Return If(Name, String.Empty)
+    End Function
 End Class

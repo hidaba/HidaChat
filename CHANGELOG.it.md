@@ -5,6 +5,14 @@
 
 ---
 
+## [1.6.18-beta] - 2026-12-26
+
+### Pre-release / Beta — Fix Visualizzazione Lingua nelle Impostazioni
+- **Rendering ComboBox Lingua nelle Impostazioni (`UI/Themes/ModernControls.xaml`, `Localization.vb`, `Constants.vb`, `Tests/SessionTests.vb` — TASK-0145)**:
+  - **Corretto** il menu a tendina Impostazioni → Generale → Lingua che mostrava `HidaChat.LanguageInfo` invece del nome della lingua selezionata (es. `Italiano`, `English`), poiché il `ContentPresenter` `ContentSite` di `ModernComboBox` non inoltrava `ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}"` e `ContentStringFormat="{TemplateBinding SelectionBoxItemStringFormat}"` richiesti da `DisplayMemberPath` in WPF.
+  - **Migliorato** `LanguageInfo` (`Localization.vb`) implementando l'override di `ToString()` per restituire in modo sicuro `Name` invece del nome del tipo CLR.
+  - **Aggiunto** test di regressione (`TestLanguageComboBoxDisplay`) in `Tests/SessionTests.vb` a verifica di `LanguageInfo.ToString()` e dei binding del template `ModernComboBox` (2239 asserzioni di regressione superate).
+
 ## [1.6.17-beta] - 2026-12-23
 
 ### Pre-release / Beta — Backup OTA in Singolo File ZIP, Retention Precedente e Fix Ricorsione `backup\backup`

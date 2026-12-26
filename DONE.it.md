@@ -3,6 +3,15 @@
 [![Italiano](https://img.shields.io/badge/Lingua-Italiano-green.svg)](DONE.it.md)
 [![English](https://img.shields.io/badge/Language-English-blue.svg)](DONE.md)
 
+## 2026-12-26
+
+- [x] **TASK-0145** [Media] Correggere il menu lingua nelle Impostazioni che mostrava `HidaChat.LanguageInfo` invece del nome della lingua scelta
+  - Risultato:
+    - Aggiunti i binding `ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}"` e `ContentStringFormat="{TemplateBinding SelectionBoxItemStringFormat}"` su `ContentSite` nel `ControlTemplate` di `ModernComboBox` (`UI/Themes/ModernControls.xaml`), garantendo il corretto rendering di `DisplayMemberPath` nel box chiuso per tutte le istanze di `ModernComboBox`.
+    - Implementato l'override `LanguageInfo.ToString()` in `Localization.vb` per restituire `If(Name, String.Empty)` invece del nome del tipo CLR.
+    - Aggiunto `TestLanguageComboBoxDisplay` in `Tests/SessionTests.vb`.
+  - Verifica: Superati `dotnet build -c Release --nologo WhatsAppVB\HidaChat.vbproj` (0 avvisi, 0 errori) e `dotnet run --project WhatsAppVB\Tests\HidaChat.SessionTests.vbproj -c Release` (2239 asserzioni di regressione superate).
+
 ## 2026-12-23
 
 - [x] **TASK-0144** [Alta] Correggere il bug ricorsivo `backup\backup` dell'updater OTA, salvare il backup della versione precedente come singolo file ZIP ed eliminare automaticamente i backup obsoleti

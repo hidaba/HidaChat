@@ -5,6 +5,14 @@
 
 ---
 
+## [1.6.18-beta] - 2026-12-26
+
+### Pre-release / Beta — Settings Language Dropdown Display Fix
+- **Settings Language ComboBox Rendering (`UI/Themes/ModernControls.xaml`, `Localization.vb`, `Constants.vb`, `Tests/SessionTests.vb` — TASK-0145)**:
+  - **Fixed** the Settings → General → Language dropdown displaying `HidaChat.LanguageInfo` instead of the selected language name (e.g., `Italiano`, `English`) because `ModernComboBox`'s `ContentSite` `ContentPresenter` did not forward `ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}"` and `ContentStringFormat="{TemplateBinding SelectionBoxItemStringFormat}"` required by WPF's `DisplayMemberPath`.
+  - **Improved** `LanguageInfo` (`Localization.vb`) by overriding `ToString()` to return `Name` safely instead of the CLR type name.
+  - **Added** regression tests (`TestLanguageComboBoxDisplay`) in `Tests/SessionTests.vb` verifying `LanguageInfo.ToString()` and `ModernComboBox` template bindings (2239 passing regression assertions).
+
 ## [1.6.17-beta] - 2026-12-23
 
 ### Pre-release / Beta — Single-ZIP OTA Backup Retention & Recursive `backup\backup` Fix

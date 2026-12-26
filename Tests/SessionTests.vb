@@ -496,6 +496,7 @@ Module SessionTests
             TestMachineScopedWhatsAppSyncAndLogoutGuard()
             TestWhatsAppRoamingPriorityAndNetworkRetryAsync().GetAwaiter().GetResult()
             TestSingleZipBackupAndNoRecursiveBackup()
+            TestLanguageComboBoxDisplay()
         Finally
             NetworkProfileSync.ReleaseSessionLock("unit")
             Directory.Delete(testRoot, recursive:=True)
@@ -4996,5 +4997,28 @@ Module SessionTests
             Catch
             End Try
         End Try
+    End Sub
+
+    Private Sub TestLanguageComboBoxDisplay()
+        ' 1. LanguageInfo.ToString must return the human-readable display name, never the CLR type name.
+        Dim italian As New LanguageInfo With {.Name = "Italiano", .Code = "it"}
+        Dim english As New LanguageInfo With {.Name = "English", .Code = "en"}
+        Dim unnamed As New LanguageInfo With {.Name = Nothing, .Code = "xx"}
+
+        Check(italian.ToString() = "Italiano", "LanguageInfo.ToString returns display name for Italian (TASK-0145)")
+        Check(english.ToString() = "English", "LanguageInfo.ToString returns display name for English (TASK-0145)")
+        Check(Not italian.ToString().Contains("LanguageInfo", StringComparison.OrdinalIgnoreCase),
+              "LanguageInfo.ToString never exposes CLR type name (TASK-0145)")
+        Check(unnamed.ToString() = String.Empty, "LanguageInfo.ToString handles Nothing Name safely (TASK-0145)")
+
+        ' 2. Verify ModernComboBox ControlTemplate forwards ItemTemplateSelector and SelectionBoxItemStringFormat so DisplayMemberPath renders properly.
+        Dim controlsXamlPath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "UI", "Themes", "ModernControls.xaml"))
+        If File.Exists(controlsXamlPath) Then
+            Dim xamlSrc = File.ReadAllText(controlsXamlPath)
+            Check(xamlSrc.Contains("ContentTemplateSelector=""{TemplateBinding ItemTemplateSelector}""", StringComparison.Ordinal),
+                  "ModernComboBox ContentSite binds ContentTemplateSelector to ItemTemplateSelector for DisplayMemberPath support (TASK-0145)")
+            Check(xamlSrc.Contains("ContentStringFormat=""{TemplateBinding SelectionBoxItemStringFormat}""", StringComparison.Ordinal),
+                  "ModernComboBox ContentSite binds ContentStringFormat to SelectionBoxItemStringFormat (TASK-0145)")
+        End If
     End Sub
 End Module
