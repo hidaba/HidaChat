@@ -3,10 +3,11 @@
 [![English](https://img.shields.io/badge/Language-English-blue.svg)](README.md)
 [![Italiano](https://img.shields.io/badge/Lingua-Italiano-green.svg)](README.it.md)
 
-**Portable Windows Desktop Client (.NET 9 / WPF)** featuring **Multi-Account & Multi-Platform** tab management (**WhatsApp Web**, **Telegram Web**, **Discord**, **OpenClaw**, and **Hermes Agent**), **Instant Background Preloading**, **Built-In Message Translation**, **Native Toast Notifications & Popups**, and **Zero Installation**.
+**Portable Windows Desktop Client (.NET 9 / WPF)** featuring **Multi-Account & Multi-Platform** tab management (**WhatsApp Web**, **Telegram Web**, **Discord**, **OpenClaw**, and **Hermes Agent**), **Fluent Design Dark & Light Themes**, **Instant Background Preloading**, **Built-In Message Translation**, **Native Toast Notifications & Popups**, and **Winget / Zero-Installation Portable** deployment.
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE.txt)
 [![.NET 9.0](https://img.shields.io/badge/.NET-9.0-purple.svg)](https://dotnet.microsoft.com/)
+[![Winget Package](https://img.shields.io/winget/v/hidaba.HidaChat?color=0078D4&label=Winget&logo=windows)](https://github.com/microsoft/winget-pkgs/tree/master/manifests/h/hidaba/HidaChat)
 [![Download Stable](https://img.shields.io/github/v/release/hidaba/HidaChat?color=green&label=Download%20Stable)](https://github.com/hidaba/HidaChat/releases/latest)
 [![Download Latest Beta](https://img.shields.io/github/v/release/hidaba/HidaChat?include_prereleases&color=orange&label=Latest%20Beta)](https://github.com/hidaba/HidaChat/releases)
 [![Total Downloads](https://img.shields.io/github/downloads/hidaba/HidaChat/total)](https://github.com/hidaba/HidaChat/releases)
@@ -24,22 +25,39 @@
   <img src="images/demo.gif" alt="HidaChat Live Demo" width="90%">
 </p>
 
-| **Multi-Account Interface (Dark Mode)** | **Instant Message Translation** |
+| **Multi-Account & Multi-Platform Interface (Fluent Dark)** | **Instant Message Translation** |
 |:---:|:---:|
 | ![Multi-Account Interface](images/screenshot_main.png) | ![Message Translation](images/screenshot_translation.png) |
-| **Native Windows Toast Notifications** | **Dark & Light Themes** |
+| **Native Windows Toast & Overlay Popups** | **Fluent Dark & Light Themes** |
 | ![Windows Toast Notifications](images/screenshot_toast.png) | ![Dark and Light Themes](images/screenshot_themes.png) |
+
+<p align="center">
+  <strong>Multi-Platform Bulk Sender (Excel & CSV)</strong><br><br>
+  <img src="images/screenshot_bulksender.png" alt="HidaChat Bulk Sender (Excel & CSV)" width="85%">
+</p>
 
 ---
 
 ## 📦 Quick Download & Installation for Windows
 
-### Option 1: Install via Windows Package Manager (`winget`)
+### Option 1: Install via Windows Package Manager (`winget`) — Recommended
+Install the latest official stable release directly from PowerShell or Command Prompt (Windows 10 / 11):
+
 ```powershell
-winget install hidaba.HidaChat
+# Install HidaChat (official portable x64 package)
+winget install --id hidaba.HidaChat -e
+
+# Upgrade to the latest stable version
+winget upgrade --id hidaba.HidaChat -e
+
+# Uninstall
+winget uninstall --id hidaba.HidaChat -e
 ```
 
-### Option 2: Portable ZIP (No Installation)
+- ⚡ **CLI command alias**: After installing via `winget`, launch HidaChat from any terminal by typing `hidachat`.
+- 🔒 **Still 100% Portable**: The official Winget manifest (`hidaba.HidaChat`) distributes the SHA-256 verified portable ZIP archive (`NestedInstallerType: portable`), keeping all profiles and settings self-contained without modifying system folders.
+
+### Option 2: Portable ZIP (Zero Installation — Local Drive, USB, or Network Share)
 Choose between the **Stable Release** (tested, recommended for daily use) and the **Latest Beta** (preview of the newest features, bug fixes, and improvements):
 
 | Channel | Version | Status | Download Link |
@@ -47,8 +65,8 @@ Choose between the **Stable Release** (tested, recommended for daily use) and th
 | 🟢 **Stable Release** | [![GitHub release (latest by date)](https://img.shields.io/github/v/release/hidaba/HidaChat?color=green&label=)](https://github.com/hidaba/HidaChat/releases/latest) | `Recommended` | ⬇️ **[Download Stable ZIP](https://github.com/hidaba/HidaChat/releases/latest)** |
 | 🟠 **Latest Beta** | [![GitHub release (latest by date including pre-releases)](https://img.shields.io/github/v/release/hidaba/HidaChat?include_prereleases&color=orange&label=)](https://github.com/hidaba/HidaChat/releases) | `Preview` | ⬇️ **[Download Latest Beta ZIP](https://github.com/hidaba/HidaChat/releases)** |
 
-- 📂 **Quick start**: Extract the ZIP file anywhere (Local Drive or USB Flash Drive) and launch `HidaChat.exe`.
-- 🔄 **Automatic updates (OTA)**: HidaChat includes a built-in auto-updater. You can enable or disable the Beta channel at any time in **Settings** (`Ctrl+,`).
+- 📂 **Quick start**: Extract the ZIP file anywhere (Local Drive, USB Flash Drive, or Network Share) and launch `HidaChat.exe`.
+- 🔄 **Automatic updates (OTA)**: HidaChat includes a built-in auto-updater with cryptographic SHA-256 verification and automatic single-ZIP safety rollback backups. You can enable or disable the Beta channel at any time in **Settings** (`Ctrl+,`).
 
 > 🔒 **Portability & Multi-PC Lock (`data/.lock`)**: HidaChat is 100% portable (all data, profiles, and settings reside strictly within the application folder). To prevent WebView2 LevelDB profile corruption and session loss, HidaChat enforces a filesystem-level lock (`data/.lock`): concurrent execution from multiple machines or processes sharing the same directory is detected and blocked with host, user, and PID diagnostic reporting.
 
@@ -58,8 +76,8 @@ Choose between the **Stable Release** (tested, recommended for daily use) and th
 
 | Feature | HidaChat | Official WhatsApp Desktop | Official Telegram Desktop | Altus (`amanharwara/altus`) |
 |---|:---:|:---:|:---:|:---:|
-| **Installation Required** | ❌ **No (100% Portable)** | ✅ Yes | ✅ Yes | ✅ Yes |
-| **Moveable Data / Portable** | ✅ **Yes (ZIP / USB)** | ❌ No | ❌ No | ❌ No |
+| **Installation Options** | ✅ **Winget (`hidaba.HidaChat`) or Portable ZIP** | ✅ Installer / Store | ✅ Installer / Store | ✅ Installer |
+| **Moveable Data / Portable** | ✅ **Yes (ZIP / USB / Network Share)** | ❌ No | ❌ No | ❌ No |
 | **Multi-Platform in One App** | ✅ **Yes (5 Platforms: WhatsApp, Telegram, Discord, OpenClaw, Hermes)** | ❌ WhatsApp only | ❌ Telegram only | ❌ WhatsApp only |
 | **AI Agent Gateway (OpenClaw & Hermes)** | ✅ **Yes (via Tailscale Mesh & Local)** | ❌ No | ❌ No | ❌ No |
 | **Multi-Account Tabs** | ✅ **Yes (Isolated Profiles)** | ❌ No | ⚠️ Switcher only | ✅ Yes |
@@ -84,7 +102,7 @@ Choose between the **Stable Release** (tested, recommended for daily use) and th
 
 ### 👥 Multi-Account & Multi-Platform (WhatsApp, Telegram, Discord, OpenClaw, Hermes)
 - **5 Supported Ecosystems**: Manage simultaneous accounts across instant messaging and autonomous AI agents in distinct horizontal tabs:
-  - 🟢 **WhatsApp Web**: Full web client with QR code login, real-time messaging, audio/video preview, instant message translation, and bulk sender integration.
+  - 🟢 **WhatsApp Web**: Full web client with QR code login, real-time messaging, audio/video preview, instant message translation, portable cross-PC roaming, and bulk sender integration.
   - 🔷 **Telegram Web**: Full support for Telegram Web A, K, and Z with accurate Badging API integration (`navigator.setAppBadge`), zero phantom unread counts, and real-time alerts.
   - 🟣 **Discord Web**: Official web client (`https://discord.com/app`) with multi-account isolation, persistent session storage, invite and deep-link resolution (`discord.gg`), unread and mention badge tracking, and duplicate-free native Windows toast notifications.
   - 🟠 **OpenClaw (Autonomous AI Agent Gateway & Web UI)**: Native support for OpenClaw web UI. Connects seamlessly to local gateways (`http://127.0.0.1:18789`) or remote private tailnets via the built-in Tailscale mesh VPN daemon (`tsnetd.exe`). Uses deterministic local proxy ports (`18800+`) and persistent identity tokens so IndexedDB Ed25519 device keys remain permanent, eliminating repeated `openclaw devices approve` confirmations.
@@ -97,23 +115,25 @@ Choose between the **Stable Release** (tested, recommended for daily use) and th
 ### 🌐 Integrated Translation Engine
 - **Hover Button**: Hover over any incoming or outgoing message to display an instant translation button.
 - **Full-Page Translation**: Translate entire chat threads with a single click.
-- **Multi-Platform Support**: Fully compatible with both WhatsApp Web and Telegram Web K message DOM layouts.
+- **Multi-Platform Support**: Fully compatible with both WhatsApp Web and Telegram Web K message DOM layouts, with structured batch alignment and multi-provider support (Google, LibreTranslate, OpenAI, Ollama).
 
-### 🎨 Themes & Custom Window Management
-- **Automatic Dark/Light Mode**: Seamless synchronization with Windows system theme or manual override (with custom CSS and dark mode injection for both WhatsApp and Telegram).
+### 🎨 Fluent Design System & Custom Window Management
+- **Automatic Fluent Dark/Light Mode**: Seamless synchronization with Windows system theme or manual override (with custom CSS and dark mode injection for both WhatsApp and Telegram).
 - **Taskbar-Aware Maximize**: Custom borderless window respecting the Windows taskbar across all monitors, with fluid drag-to-restore and interactive corner resize.
+- **5-Language UI**: Full interface localization in **English**, **Italian**, **French**, **Spanish**, and **German**.
 
-### 🔔 Notifications & System Tray
-- **Windows Toast & Overlay Popups**: Interactive toast and corner popups routing clicks straight to the originating account tab.
+### 🔔 Notifications, Network Resilience & System Tray
+- **Windows Toast & Overlay Popups**: Interactive toast and corner popups routing clicks straight to the originating account tab, plus quick **Do Not Disturb (Focus Mode)** and per-tab mute (`Ctrl+M`).
 - **System Tray**: Minimize to notification tray with unread message badge count.
-- **Secure OTA Updates**: Background check and direct updates via GitHub Releases with cryptographic **SHA-256 integrity verification**.
+- **Network Drive & Portable Roaming**: Safe Windows shutdown hold (`WM_QUERYENDSESSION`), WhatsApp-first prioritized export, automatic DPAPI cookie cleanup across PCs, and 1-second transient network retry recovery.
+- **Secure OTA Updates**: Background check and direct updates via GitHub Releases with cryptographic **SHA-256 integrity verification** and single-ZIP previous-version rollback backups.
 
 ---
 
 ## 💻 System Requirements
 
 - **OS**: Windows 10 (version 20H1 / build 19041 or higher) or Windows 11
-- **Installation**: **Zero Installation** (portable ZIP archive: no installer or setup required, does not write to Windows registry or external folders)
+- **Installation**: **Windows Package Manager (`winget install --id hidaba.HidaChat -e`)** or **Zero-Installation Portable ZIP** (no setup wizard required, does not write outside the application folder)
 - **Framework**: [.NET 9.0 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/9.0) (Windows Desktop x64)
 - **Web Runtime**: [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) (pre-installed on Windows 11 and modern Windows 10 builds)
 
@@ -139,7 +159,7 @@ Alternatively, open `HidaChat.sln` in **Visual Studio 2022** (.NET 9 SDK install
 
 ## 📖 Quick Start Guide
 
-1. **Add Accounts**: Launch `HidaChat.exe`. Click the `+` button on the top tab bar to choose from **WhatsApp**, **Telegram**, **Discord**, **OpenClaw**, or **Hermes Agent**.
+1. **Add Accounts**: Launch `HidaChat.exe` (or run `hidachat` if installed via `winget`). Click the `+` button on the top tab bar to choose from **WhatsApp**, **Telegram**, **Discord**, **OpenClaw**, or **Hermes Agent**.
 2. **Log In & Connect**:
    - **WhatsApp**: Scan the displayed QR code using your WhatsApp mobile app (*Linked Devices*).
    - **Telegram**: Scan the QR code with your Telegram mobile app or log in via phone number / SMS code.
@@ -154,9 +174,12 @@ Alternatively, open `HidaChat.sln` in **Visual Studio 2022** (.NET 9 SDK install
 | Icon | Function |
 | :---: | :--- |
 | 📊 | Open Excel / CSV Bulk Sender (Automated personalized messaging) |
-| ⚙️ | Open Settings (Theme, Language, Account Management, Beta channel) |
-| 🔄 | Reload active account webview |
+| 🔕 | Toggle Do Not Disturb / Focus Mode (30m, 1h, 2h, 8h, or indefinite) |
+| 🔊 | Mute / Unmute active account tab (`Ctrl+M`) |
+| 🔗 | Copy active chat URL / link to clipboard |
+| 🔄 | Reload active account WebView |
 | ⓘ | About HidaChat (Version, license, portable path) |
+| ⚙️ | Open Settings (Theme, Language, Accounts, Network Drives, Beta channel) |
 | ✕ / — | Minimize to system tray or taskbar |
 
 ---
@@ -225,5 +248,4 @@ Distributed under the **Apache 2.0 License**. See [LICENSE.txt](LICENSE.txt) for
 
 ## 🏷️ Search Tags & Keywords
 
-`openclaw` · `openclaw-gateway` · `hermes` · `hermes-agent` · `nous-research` · `ai-agents` · `ai-gateway` · `tailscale` · `tsnet` · `mesh-vpn` · `whatsapp-web` · `telegram-web` · `multi-account` · `portable-app` · `dotnet9` · `wpf` · `webview2` · `desktop-client` · `bulk-sender` · `translation` · `windows-desktop`
-
+`openclaw` · `openclaw-gateway` · `hermes` · `hermes-agent` · `nous-research` · `ai-agents` · `ai-gateway` · `tailscale` · `tsnet` · `mesh-vpn` · `whatsapp-web` · `telegram-web` · `discord` · `winget` · `multi-account` · `portable-app` · `dotnet9` · `wpf` · `webview2` · `desktop-client` · `bulk-sender` · `translation` · `windows-desktop`

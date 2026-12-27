@@ -5,6 +5,15 @@
 
 ---
 
+## [1.6.19-beta] - 2026-12-27
+
+### Pre-release / Beta — Aggiornamento Pagina GitHub, Nuovi Screenshot v1.6 e Guida Installazione Winget
+- **Documentazione GitHub e Risorse Visive (`README.md`, `README.it.md`, `images/*`, `Scripts/generate_screenshots.ps1`, `Scripts/generate_social_preview.ps1`, `Scripts/generate_demo_gif.ps1`)**:
+  - **Modificato** tutti gli screenshot del README GitHub (`screenshot_main.png`, `screenshot_translation.png`, `screenshot_toast.png`, `screenshot_themes.png`), la demo animata (`demo.gif`) e il banner social preview (`social_preview.png`) per riflettere l'ultima interfaccia Fluent Design v1.6.18-beta con tutte le 5 piattaforme supportate (WhatsApp, Telegram, Discord, OpenClaw ed Hermes Agent).
+  - **Aggiunto** `images/screenshot_bulksender.png` per mostrare l'Invio Massivo Multi-Piattaforma (Excel / CSV) in tema Fluent Dark e lo script `Scripts/generate_screenshots.ps1` per rigenerare in modo riproducibile gli screenshot della documentazione.
+  - **Aggiunto** la sezione estesa di installazione tramite Windows Package Manager (`winget install/upgrade/uninstall --id hidaba.HidaChat -e`, alias CLI `hidachat`, badge versione Winget, riga nella tabella comparativa e requisiti di sistema) sia in `README.md` che in `README.it.md`.
+  - **Migliorato** la tabella dei controlli della barra del titolo e le descrizioni delle funzionalità in `README.md` e `README.it.md` includendo Non Disturbare, silenziamento per scheda (`Ctrl+M`), copia link chat attiva, temi Fluent Design, localizzazione in 5 lingue, roaming portabile e backup OTA di sicurezza in singolo ZIP.
+
 ## [1.6.18-beta] - 2026-12-26
 
 ### Pre-release / Beta — Fix Visualizzazione Lingua nelle Impostazioni

@@ -5,6 +5,15 @@
 
 ---
 
+## [1.6.19-beta] - 2026-12-27
+
+### Pre-release / Beta — GitHub Page Refresh, Latest v1.6 Screenshots & Winget Installation Guide
+- **GitHub Documentation & Visual Assets (`README.md`, `README.it.md`, `images/*`, `Scripts/generate_screenshots.ps1`, `Scripts/generate_social_preview.ps1`, `Scripts/generate_demo_gif.ps1`)**:
+  - **Changed** all GitHub README screenshots (`screenshot_main.png`, `screenshot_translation.png`, `screenshot_toast.png`, `screenshot_themes.png`), animated demo (`demo.gif`), and social preview banner (`social_preview.png`) to reflect the latest Fluent Design v1.6.18-beta UI across all 5 supported platforms (WhatsApp, Telegram, Discord, OpenClaw, and Hermes Agent).
+  - **Added** `images/screenshot_bulksender.png` showcasing the Multi-Platform Bulk Sender (Excel / CSV) in Fluent Dark mode and `Scripts/generate_screenshots.ps1` for reproducible vector-rendered documentation screenshots.
+  - **Added** expanded Windows Package Manager (`winget`) installation documentation (`winget install/upgrade/uninstall --id hidaba.HidaChat -e`, `hidachat` CLI alias, Winget version badge, comparison table row, and system requirements) across both `README.md` and `README.it.md`.
+  - **Improved** `README.md` and `README.it.md` title bar controls and feature descriptions to cover Do Not Disturb, per-tab mute (`Ctrl+M`), Copy Active Chat Link, Fluent Design themes, 5-language localization, portable roaming, and single-ZIP OTA safety backups.
+
 ## [1.6.18-beta] - 2026-12-26
 
 ### Pre-release / Beta — Settings Language Dropdown Display Fix
