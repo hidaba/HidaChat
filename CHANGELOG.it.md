@@ -5,6 +5,31 @@
 
 ---
 
+## [1.7.0] - 2026-12-28
+
+### Release Stabile — Correzioni Bug, Hardening Sicurezza e Ottimizzazione Prestazioni
+- **Sicurezza**:
+  - **Sicurezza**: Applicata la verifica rigorosa Fail-Closed dei checksum SHA-256 negli aggiornamenti OTA (`UpdateIntegrityPolicy.vb`, `UpdateChecker.vb` — TASK-0093) con supporto `SHA256SUMS` multi-asset, corrispondenza esatta degli asset, prevenzione collisioni prefisso/suffisso, rifiuto commit SHA e blocco di qualsiasi installazione non verificata.
+  - **Sicurezza**: Aggiunto il blocco per singola installazione (`data/.update.lock`) e per sessione temporanea di aggiornamento (`HidaChat_Update_<id>.lock`) con protezione TOCTOU (`UpdateSessionPolicy.vb`, `UpdateChecker.vb`, `Application.xaml.vb` — TASK-0086) per impedire conflitti tra aggiornamenti concorrenti e rimozioni premature.
+  - **Sicurezza**: Consolidato il backup di sicurezza OTA in un singolo archivio compresso `.zip` con protezione anti-Zip Slip e preservazione rigorosa di `data/` e `backup/` (`UpdateBackupPolicy.vb`, `Application.xaml.vb`, `UpdateScriptPolicy.vb` — TASK-0144).
+  - **Sicurezza**: Introdotto il Roaming Portabile WhatsApp (Modalità 2) e l'isolamento dei profili per PC/utente con pulizia selettiva dei cookie DPAPI incompatibili, protezione dal wipe automatico di `IndexedDB` WhatsApp e blocco dell'export verso il master di sessioni sloggate (`qr-visible`) (`SessionRecoveryPolicy.vb`, `NetworkProfileSync.vb`, `AccountManager.vb`, `AppAccounts.vb`, `StorageIntegrityService.vb` — TASK-0140, TASK-0141, TASK-0142).
+  - **Sicurezza**: Applicato encoding HTML anti-XSS e autorizzazione IPC delimitata (`OfflineBannerChannel`) per il banner in-page di agente offline Hermes/OpenClaw (`TailscaleOfflinePolicy.vb` — TASK-0116).
+- **Prestazioni e Reattività**:
+  - **Migliorato** la reattività dell'interfaccia durante la manutenzione dei profili spostando enumerazione profili inutilizzati, pulizia `_trash/` ed eliminazione dello staging locale in background `Task.Run` con backoff esponenziale progressivo (`200 ms`–`3200 ms`) (`ProfileCleanupPolicy.vb`, `AccountManager.vb` — TASK-0096).
+  - **Migliorato** velocità e affidabilità di avvio e chiusura su unità di rete tramite pre-sync dello staging prima dell'avvio di WebView2 (eliminando errori `Access is denied` / `.sync_stale`) e priorità deterministica WhatsApp-First nell'export SMB (`AccountManager.vb`, `AppAccounts.vb`, `SessionRecoveryPolicy.vb` — TASK-0140, TASK-0142).
+  - **Migliorato** la velocità di individuazione dell'eseguibile estratto OTA sostituendo la scansione ricorsiva `SearchOption.AllDirectories` con controllo diretto in radice ed enumerazione lazy a singolo livello (`UpdateCheckPolicy.vb`, `UpdateChecker.vb` — TASK-0120).
+  - **Migliorato** l'affidabilità durante arresto e riavvio di Windows con blocco Win32 (`SetProcessShutdownParameters`, `WM_QUERYENDSESSION`, `ShutdownBlockReasonCreate`), timeout di uscita WebView2 limitato a 4 secondi e ciclo di retry di rete ogni 1 secondo con cache locale di export pendente (`MainWindow.xaml.vb`, `Application.xaml.vb`, `NetworkProfileSync.vb`, `ShutdownProgressDialog.xaml(.vb)` — TASK-0140, TASK-0142).
+- **Correzioni Bug e Affidabilità**:
+  - **Corretto** l'annidamento ricorsivo `backup\backup` durante gli aggiornamenti OTA e aggiunta la pulizia automatica dei backup `.zip` obsoleti e delle vecchie cartelle sciolte, conservando solo l'ultimo archivio della versione precedente (TASK-0144).
+  - **Corretto** il fallimento di `Process.Start` dell'updater dopo `ForceExitForUpdateAsync` che lasciava l'app in stato zombie, introducendo handoff di fallback, pulizia degli artefatti temporanei e ripristino con riavvio localizzato (`UpdateCheckPolicy.vb`, `UpdateChecker.vb`, `Localization.vb` — TASK-0122).
+  - **Corretto** il confronto pre-release SemVer 2.0 (`beta9` < `beta10`, gestione `+buildmetadata`), la selezione della versione beta più alta, la diagnostica del controllo manuale aggiornamenti (`403`/`429`/`404`/offline/ZIP mancante), il latch di retry all'avvio (`NetworkAvailabilityChanged`), il messaggio sui permessi portabili e i dialoghi OTA unificati in 5 lingue (`UpdateCheckPolicy.vb`, `UpdateChecker.vb`, `SettingsWindow.xaml.vb`, `Localization.vb` — TASK-0094, TASK-0095, TASK-0099, TASK-0121).
+  - **Corretto** l'allineamento delle traduzioni batch e la sicurezza della cache per OpenAI/Ollama (ID elemento JSON strutturati) e Google/LibreTranslate (fallback su collisione separatori e gestione errori HTTP) (`TranslationProvider.vb`, `Localization.vb` — TASK-0085).
+  - **Corretto** il menu a tendina Impostazioni → Generale → Lingua che mostrava `HidaChat.LanguageInfo` invece del nome della lingua selezionata (`UI/Themes/ModernControls.xaml`, `Localization.vb` — TASK-0145).
+  - **Corretto** la validazione nella rinomina account (rifiuto di nomi vuoti/spazi o duplicati) e la null-safety nella rimozione account in `AccountManager` e `SettingsWindow` (`AccountLoadSafetyPolicy.vb`, `AccountManager.vb`, `SettingsWindow.xaml(.vb)` — TASK-0098).
+  - **Corretto** il parsing CSV multilinea RFC 4180, l'estrazione contatti consapevole delle intestazioni e il rilevamento di delimitatori ambigui con selettore esplicito del separatore e dialogo di anteprima live (`BulkSenderPolicy.vb`, `ExcelContactService.vb`, `BulkSenderWindow.xaml(.vb)`, `CsvDelimiterDialog.xaml(.vb)` — TASK-0084).
+  - **Corretto** la classificazione stato nella verifica connessione OpenClaw/Hermes (`Online`, `AuthFailed`, `ServiceUnavailable`, `Timeout`, `Unreachable`, `TlsError`) e soppressi i popup ripetitivi di errore Tailscale a favore di un banner in-page Agente Offline coerente col tema (`ConnectionTestPolicy.vb`, `TailscaleOfflinePolicy.vb`, `SettingsWindow.xaml.vb`, `AppAccounts.vb` — TASK-0083, TASK-0116).
+  - **Modificato** gli asset visivi della documentazione GitHub (`images/*`), demo GIF, social preview e guida estesa di installazione Winget (`README.md`, `README.it.md`).
+
 ## [1.6.19-beta] - 2026-12-27
 
 ### Pre-release / Beta — Aggiornamento Pagina GitHub, Nuovi Screenshot v1.6 e Guida Installazione Winget

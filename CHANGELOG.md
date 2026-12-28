@@ -5,6 +5,31 @@
 
 ---
 
+## [1.7.0] - 2026-12-28
+
+### Stable Release — Bug Fixes, Security Hardening & Performance Optimization
+- **Security**:
+  - **Security**: Enforced strict Fail-Closed OTA SHA-256 checksum verification (`UpdateIntegrityPolicy.vb`, `UpdateChecker.vb` — TASK-0093) with multi-asset `SHA256SUMS` support, exact asset matching, prefix/suffix collision prevention, commit-SHA rejection, and blocking of unverified installations.
+  - **Security**: Added per-installation (`data/.update.lock`) and temporary update session (`HidaChat_Update_<id>.lock`) locking with TOCTOU protection (`UpdateSessionPolicy.vb`, `UpdateChecker.vb`, `Application.xaml.vb` — TASK-0086) to prevent concurrent update interference and premature session cleanup.
+  - **Security**: Hardened OTA safety backups into single compressed `.zip` archives with Zip Slip path-traversal protection and strict `data/` and `backup/` preservation (`UpdateBackupPolicy.vb`, `Application.xaml.vb`, `UpdateScriptPolicy.vb` — TASK-0144).
+  - **Security**: Added Portable WhatsApp Roaming (Mode 2) and machine-scoped profile isolation with selective incompatible DPAPI cookie stripping, WhatsApp `IndexedDB` auto-wipe protection, and logged-out (`qr-visible`) master export refusal (`SessionRecoveryPolicy.vb`, `NetworkProfileSync.vb`, `AccountManager.vb`, `AppAccounts.vb`, `StorageIntegrityService.vb` — TASK-0140, TASK-0141, TASK-0142).
+  - **Security**: Applied XSS-safe HTML encoding and scoped IPC authorization (`OfflineBannerChannel`) to the in-page Hermes/OpenClaw offline banner (`TailscaleOfflinePolicy.vb` — TASK-0116).
+- **Performance & Responsiveness**:
+  - **Improved** UI responsiveness during profile maintenance by offloading unused profile enumeration, `_trash/` purging, and local staging deletions to background `Task.Run` with exponential progressive backoff (`200 ms`–`3200 ms`) (`ProfileCleanupPolicy.vb`, `AccountManager.vb` — TASK-0096).
+  - **Improved** multi-account network startup and shutdown throughput with pre-browser network staging pre-sync (eliminating `Access is denied` / `.sync_stale` contention) and deterministic WhatsApp-First SMB export priority (`AccountManager.vb`, `AppAccounts.vb`, `SessionRecoveryPolicy.vb` — TASK-0140, TASK-0142).
+  - **Improved** OTA extraction startup speed by replacing recursive `SearchOption.AllDirectories` scans with direct root checks and single-level lazy directory enumeration (`UpdateCheckPolicy.vb`, `UpdateChecker.vb` — TASK-0120).
+  - **Improved** Windows shutdown/restart reliability with Win32 shutdown hold (`SetProcessShutdownParameters`, `WM_QUERYENDSESSION`, `ShutdownBlockReasonCreate`), bounded 4-second WebView2 exit timeouts, and a 1-second transient network retry loop with local pending-export cache (`MainWindow.xaml.vb`, `Application.xaml.vb`, `NetworkProfileSync.vb`, `ShutdownProgressDialog.xaml(.vb)` — TASK-0140, TASK-0142).
+- **Bug Fixes & Reliability**:
+  - **Fixed** recursive `backup\backup` nesting during OTA updates and added automatic pruning of obsolete `.zip` and legacy loose backups so only the latest previous-version archive is retained (TASK-0144).
+  - **Fixed** post-shutdown updater `Process.Start` failures leaving the app in a zombie state, adding fallback handoff, temporary artifact cleanup, and localized restart recovery (`UpdateCheckPolicy.vb`, `UpdateChecker.vb`, `Localization.vb` — TASK-0122).
+  - **Fixed** SemVer 2.0 pre-release comparison (`beta9` < `beta10`, `+buildmetadata` handling), highest-version beta release selection, manual update-check diagnostics (`403`/`429`/`404`/offline/missing ZIP), startup retry latch (`NetworkAvailabilityChanged`), portable write-permission guidance, and unified 5-language OTA dialogs (`UpdateCheckPolicy.vb`, `UpdateChecker.vb`, `SettingsWindow.xaml.vb`, `Localization.vb` — TASK-0094, TASK-0095, TASK-0099, TASK-0121).
+  - **Fixed** batch translation alignment and cache safety across OpenAI/Ollama (structured JSON item IDs) and Google/LibreTranslate (separator collision fallback and HTTP error handling) (`TranslationProvider.vb`, `Localization.vb` — TASK-0085).
+  - **Fixed** the Settings → General → Language dropdown displaying `HidaChat.LanguageInfo` instead of the selected language name (`UI/Themes/ModernControls.xaml`, `Localization.vb` — TASK-0145).
+  - **Fixed** account rename validation (rejecting empty/whitespace or duplicate names) and null-safe account removal in `AccountManager` and `SettingsWindow` (`AccountLoadSafetyPolicy.vb`, `AccountManager.vb`, `SettingsWindow.xaml(.vb)` — TASK-0098).
+  - **Fixed** RFC 4180 multiline CSV parsing, header-aware contact extraction, and ambiguous delimiter detection with an explicit separator selector and live preview dialog (`BulkSenderPolicy.vb`, `ExcelContactService.vb`, `BulkSenderWindow.xaml(.vb)`, `CsvDelimiterDialog.xaml(.vb)` — TASK-0084).
+  - **Fixed** OpenClaw/Hermes connection test status classification (`Online`, `AuthFailed`, `ServiceUnavailable`, `Timeout`, `Unreachable`, `TlsError`) and suppressed repetitive Tailscale error dialogs in favor of a theme-aware in-page Agent Offline banner (`ConnectionTestPolicy.vb`, `TailscaleOfflinePolicy.vb`, `SettingsWindow.xaml.vb`, `AppAccounts.vb` — TASK-0083, TASK-0116).
+  - **Changed** GitHub documentation visual assets (`images/*`), demo GIF, social preview, and expanded Winget installation guide (`README.md`, `README.it.md`).
+
 ## [1.6.19-beta] - 2026-12-27
 
 ### Pre-release / Beta — GitHub Page Refresh, Latest v1.6 Screenshots & Winget Installation Guide
