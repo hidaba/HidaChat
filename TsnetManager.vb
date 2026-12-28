@@ -25,6 +25,9 @@ Public Class TsnetManager
     Public Class RouteInfo
         Public Property TargetUrl As String
         Public Property LocalPort As Integer
+        Public Property InsecureSkipVerify As Boolean
+        Public Property PinnedCertHash As String = ""
+        Public Property CaCert As String = ""
     End Class
 
     Private _process As Process
@@ -388,12 +391,21 @@ Public Class TsnetManager
     End Function
 
     ''' <summary>
-    ''' Updates internal node status and triggers completion callback when status changes to Running (TASK-0124).
+    ''' Updates internal node status and triggers completion callback when status changes to Running (TASK-0124, TASK-0146).
+    ''' TailnetIP and LoginUrl are updated before NodeState so UI observers see consistent metadata.
     ''' </summary>
     Private Async Function ApplyStatusUpdateAsync(root As JsonElement) As Task
         If Not root.TryGetProperty("nodeState", Nothing) Then Return
         Dim newState = root.GetProperty("nodeState").GetString()
         Dim wasRunning = String.Equals(NodeState, "Running", StringComparison.OrdinalIgnoreCase)
+
+        If root.TryGetProperty("tailnetIP", Nothing) Then
+            TailnetIP = root.GetProperty("tailnetIP").GetString()
+        End If
+        If root.TryGetProperty("loginUrl", Nothing) Then
+            LoginUrl = root.GetProperty("loginUrl").GetString()
+        End If
+
         NodeState = newState
         If Not wasRunning AndAlso String.Equals(newState, "Running", StringComparison.OrdinalIgnoreCase) Then
             If OnEnrollmentCompletedAsync IsNot Nothing Then
@@ -403,12 +415,6 @@ Public Class TsnetManager
                     Debug.WriteLine($"[TsnetManager] Error in OnEnrollmentCompletedAsync: {ex.Message}")
                 End Try
             End If
-        End If
-        If root.TryGetProperty("tailnetIP", Nothing) Then
-            TailnetIP = root.GetProperty("tailnetIP").GetString()
-        End If
-        If root.TryGetProperty("loginUrl", Nothing) Then
-            LoginUrl = root.GetProperty("loginUrl").GetString()
         End If
     End Function
 
@@ -575,7 +581,10 @@ Public Class TsnetManager
                                     SyncLock _routes
                                         _routes(accountId) = New RouteInfo With {
                                             .TargetUrl = cleanTarget,
-                                            .LocalPort = port
+                                            .LocalPort = port,
+                                            .InsecureSkipVerify = insecureSkipVerify,
+                                            .PinnedCertHash = If(pinnedCertHash, ""),
+                                            .CaCert = If(caCert, "")
                                         }
                                     End SyncLock
                                     Debug.WriteLine($"[TsnetManager] Registered route for {accountId} -> 127.0.0.1:{port} -> {cleanTarget}")
@@ -635,6 +644,47 @@ Public Class TsnetManager
         If shouldShutdown Then
             Await ShutdownAsync()
         End If
+    End Function
+
+    ''' <summary>
+    ''' Restarts the embedded tsnetd daemon with a newly provided AuthKey and re-registers all active proxy routes (TASK-0146).
+    ''' </summary>
+    Public Async Function RestartWithAuthKeyAsync(authKey As String) As Task(Of Boolean)
+        Dim snapshot As New List(Of KeyValuePair(Of String, RouteInfo))()
+        SyncLock _routes
+            For Each kvp In _routes
+                snapshot.Add(New KeyValuePair(Of String, RouteInfo)(kvp.Key, New RouteInfo With {
+                    .TargetUrl = kvp.Value.TargetUrl,
+                    .LocalPort = kvp.Value.LocalPort,
+                    .InsecureSkipVerify = kvp.Value.InsecureSkipVerify,
+                    .PinnedCertHash = kvp.Value.PinnedCertHash,
+                    .CaCert = kvp.Value.CaCert
+                }))
+            Next
+        End SyncLock
+
+        Await ShutdownAsync()
+
+        Dim started = Await StartAsync(authKey)
+        If Not started Then Return False
+
+        For Each kvp In snapshot
+            If Not String.IsNullOrWhiteSpace(kvp.Value.TargetUrl) Then
+                Await EnsureRouteAsync(
+                    kvp.Key,
+                    kvp.Value.TargetUrl,
+                    authKey:=authKey,
+                    forceUpdate:=True,
+                    preferredPort:=kvp.Value.LocalPort,
+                    insecureSkipVerify:=kvp.Value.InsecureSkipVerify,
+                    pinnedCertHash:=kvp.Value.PinnedCertHash,
+                    caCert:=kvp.Value.CaCert
+                )
+            End If
+        Next
+
+        Await CheckStatusAsync()
+        Return True
     End Function
 
     ''' <summary>

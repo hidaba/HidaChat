@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -112,7 +113,7 @@ func TestProxyHandlerAuthenticationAndWebSocketBypass(t *testing.T) {
 	readyChan := make(chan struct{})
 	close(readyChan)
 
-	handler := createProxyHandler(backend, secret, proxyPort, target, readyChan)
+	handler := createProxyHandler(backend, secret, proxyPort, target, readyChan, nil)
 
 	// SCENARIO 1: Richiesta HTTP normale senza credenziali -> 403 Forbidden
 	{
@@ -209,6 +210,98 @@ func TestProxyHandlerAuthenticationAndWebSocketBypass(t *testing.T) {
 		cookie := rec.Header().Get("Set-Cookie")
 		if !strings.Contains(cookie, "__htok="+secret) || !strings.Contains(cookie, "HttpOnly") {
 			t.Errorf("Expected HttpOnly __htok cookie in response, got %s", cookie)
+		}
+	}
+}
+
+func TestProxyHandlerFastFailWhenTsnetNotRunning(t *testing.T) {
+	const secret = "test-token-fastfail"
+	const proxyPort = 18800
+	target, _ := url.Parse("https://openclaw.taild1b0f0.ts.net")
+
+	backendHit := false
+	backend := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		backendHit = true
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("OK"))
+	})
+
+	readyChan := make(chan struct{})
+	close(readyChan)
+
+	// 1. NeedsLogin returns 503 with TAILSCALE_NEEDS_LOGIN and body marker without hitting upstream
+	{
+		backendHit = false
+		statusFn := func(ctx context.Context) (string, string) {
+			return "NeedsLogin", "https://login.tailscale.com/a/test123"
+		}
+		handler := createProxyHandler(backend, secret, proxyPort, target, readyChan, statusFn)
+
+		req, _ := http.NewRequest("GET", "http://127.0.0.1:18800/?__htok="+secret, nil)
+		req.Header.Set("Accept", "text/html")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Errorf("Expected 503 for NeedsLogin, got %d", rec.Code)
+		}
+		if backendHit {
+			t.Errorf("Backend must not be hit when tsnet state is NeedsLogin")
+		}
+		if rec.Header().Get("X-HidaChat-Error-Type") != "TAILSCALE_NEEDS_LOGIN" {
+			t.Errorf("Expected X-HidaChat-Error-Type=TAILSCALE_NEEDS_LOGIN, got %q", rec.Header().Get("X-HidaChat-Error-Type"))
+		}
+		if rec.Header().Get("X-HidaChat-Login-Url") != "https://login.tailscale.com/a/test123" {
+			t.Errorf("Expected X-HidaChat-Login-Url header, got %q", rec.Header().Get("X-HidaChat-Login-Url"))
+		}
+		if !strings.Contains(rec.Body.String(), `data-hidachat-tsnet-error="needs_login"`) {
+			t.Errorf("Expected HTML body to contain data-hidachat-tsnet-error=\"needs_login\"")
+		}
+	}
+
+	// 2. Starting (non-Running after tsReady) returns 503 with TAILSCALE_NOT_READY
+	{
+		backendHit = false
+		statusFn := func(ctx context.Context) (string, string) {
+			return "Starting", ""
+		}
+		handler := createProxyHandler(backend, secret, proxyPort, target, readyChan, statusFn)
+
+		req, _ := http.NewRequest("GET", "http://127.0.0.1:18800/api/health", nil)
+		req.Header.Set("X-HidaChat-Local-Token", secret)
+		req.Header.Set("Accept", "application/json")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Errorf("Expected 503 for Starting, got %d", rec.Code)
+		}
+		if backendHit {
+			t.Errorf("Backend must not be hit when tsnet state is Starting")
+		}
+		if rec.Header().Get("X-HidaChat-Error-Type") != "TAILSCALE_NOT_READY" {
+			t.Errorf("Expected X-HidaChat-Error-Type=TAILSCALE_NOT_READY, got %q", rec.Header().Get("X-HidaChat-Error-Type"))
+		}
+	}
+
+	// 3. Running forwards normally to upstream backend
+	{
+		backendHit = false
+		statusFn := func(ctx context.Context) (string, string) {
+			return "Running", ""
+		}
+		handler := createProxyHandler(backend, secret, proxyPort, target, readyChan, statusFn)
+
+		req, _ := http.NewRequest("GET", "http://127.0.0.1:18800/api/health", nil)
+		req.Header.Set("X-HidaChat-Local-Token", secret)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Errorf("Expected 200 for Running state, got %d", rec.Code)
+		}
+		if !backendHit {
+			t.Errorf("Backend should be hit when tsnet state is Running")
 		}
 	}
 }

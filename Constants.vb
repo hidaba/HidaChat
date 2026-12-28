@@ -5,7 +5,7 @@ Imports System.IO
 ''' </summary>
 Public Module Constants
     ''' <summary>Current application version.</summary>
-    Public Const AppVersion As String = "1.7.0"
+    Public Const AppVersion As String = "1.7.1-beta"
 
     ''' <summary>Main application author.</summary>
     Public Const AppAuthor As String = "Massimo Balestrieri (hidaba)"

@@ -675,11 +675,22 @@ Public Class SettingsWindow
 
             If acc.TailscaleIntegration Then
                 Dim port = Await acc.EnsureLocalProxyAsync(forceUpdate:=True)
-                If port <= 0 Then
-                    Dim tsState = TsnetManager.Instance.NodeState
-                    Dim tsDetail = If(String.Equals(tsState, "NeedsLogin", StringComparison.OrdinalIgnoreCase),
-                                      "Tailscale node requires login.",
-                                      $"Tailscale local proxy unavailable (state: {If(String.IsNullOrWhiteSpace(tsState), "Stopped", tsState)}).")
+                Await TsnetManager.Instance.CheckStatusAsync()
+                Dim tsState = TsnetManager.Instance.NodeState
+
+                If TsnetManager.Instance.NeedsLogin Then
+                    Dim needsLoginDetail = If(loc IsNot Nothing,
+                                              loc.Get("tailscale_error_tsnet_needs_login"),
+                                              "Tailscale node requires login.")
+                    result = ConnectionTestPolicy.FormatResult(
+                        New ConnectionTestResult With {
+                            .State = ConnectionTestState.AuthFailed,
+                            .StatusCode = 503,
+                            .EndpointUrl = acc.ServerUrl,
+                            .Detail = needsLoginDetail
+                        }, loc, timeoutSeconds)
+                ElseIf port <= 0 OrElse Not TsnetManager.Instance.IsRunning Then
+                    Dim tsDetail = $"Tailscale local proxy unavailable (state: {If(String.IsNullOrWhiteSpace(tsState), "Stopped", tsState)})."
                     result = ConnectionTestPolicy.FormatResult(
                         New ConnectionTestResult With {
                             .State = ConnectionTestState.Unreachable,
@@ -794,7 +805,16 @@ Public Class SettingsWindow
     End Sub
 
     Private Async Sub TxtTsnetAuthKey_LostFocus(sender As Object, e As RoutedEventArgs)
-        Await _settingsController.SaveTsnetAuthKeyAsync(TxtTsnetAuthKey.Text)
+        Dim newKey = If(TxtTsnetAuthKey?.Text, String.Empty).Trim()
+        Await _settingsController.SaveTsnetAuthKeyAsync(newKey)
+
+        ' If tsnetd is already running in a non-Running state (e.g. NeedsLogin), restart it immediately with the new AuthKey (TASK-0146).
+        If Not String.IsNullOrWhiteSpace(newKey) AndAlso
+           TsnetManager.Instance.IsProcessRunning AndAlso
+           Not TsnetManager.Instance.IsRunning Then
+            Await TsnetManager.Instance.RestartWithAuthKeyAsync(newKey)
+            UpdateTsnetUI()
+        End If
     End Sub
 
     ''' <summary>

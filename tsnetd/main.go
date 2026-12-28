@@ -352,6 +352,9 @@ func handleAddRoute(ts *tsnet.Server, cmd CommandMsg) {
 			}
 		}
 
+		// Bound upstream header wait so stalled Tailnet peers cannot hang WebView2 indefinitely.
+		trClone.ResponseHeaderTimeout = 15 * time.Second
+
 		proxy.Transport = &retryTransport{base: trClone}
 	} else {
 		proxy.Transport = &retryTransport{base: baseTransport}
@@ -437,7 +440,10 @@ func handleAddRoute(ts *tsnet.Server, cmd CommandMsg) {
 		}
 	}
 
-	handler := createProxyHandler(proxy, cmd.LocalToken, port, targetURL, tsReady)
+	statusFn := func(ctx context.Context) (string, string) {
+		return queryBackendState(ctx, ts)
+	}
+	handler := createProxyHandler(proxy, cmd.LocalToken, port, targetURL, tsReady, statusFn)
 
 	srv := &http.Server{
 		Handler: handler,
@@ -521,23 +527,100 @@ func checkLocalAuth(r *http.Request, localToken string) bool {
 	return false
 }
 
-// createProxyHandler costruisce l'handler HTTP/WebSocket con autenticazione locale e verifica Origin.
-func createProxyHandler(proxy http.Handler, localToken string, proxyPort int, targetURL *url.URL, tsReady <-chan struct{}) http.Handler {
+// queryBackendState inspects the embedded tsnet backend state and login URL with a short timeout.
+func queryBackendState(ctx context.Context, ts *tsnet.Server) (string, string) {
+	if ts == nil {
+		return "Stopped", ""
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+
+	lc, err := ts.LocalClient()
+	if err != nil {
+		return "Stopped", ""
+	}
+	st, err := lc.Status(checkCtx)
+	if err != nil {
+		return "Stopped", ""
+	}
+	state := string(st.BackendState)
+	if state == "" {
+		state = "Starting"
+	}
+	return state, st.AuthURL
+}
+
+// writeTsnetUnavailableResponse writes a fast-fail 503 response with machine-readable headers
+// and a body marker so HidaChat can immediately show the Tailscale login or status prompt
+// instead of hanging indefinitely on an unauthenticated tsnet node.
+func writeTsnetUnavailableResponse(w http.ResponseWriter, r *http.Request, errorCode string, errorType string, loginURL string) {
+	w.Header().Set("X-HidaChat-Proxy-Error", "true")
+	w.Header().Set("X-HidaChat-Error-Type", errorType)
+	if loginURL != "" {
+		w.Header().Set("X-HidaChat-Login-Url", loginURL)
+	}
+	w.Header().Set("Cache-Control", "no-store")
+
+	if strings.Contains(r.Header.Get("Accept"), "text/html") || r.Header.Get("Accept") == "" {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if errorCode == "not_ready" {
+			w.Header().Set("Retry-After", "2")
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+		title := "Tailscale Login Required"
+		heading := "Tailscale authentication required"
+		bodyMsg := "The embedded Tailscale node on this PC is not signed in. Please sign in to Tailscale to connect."
+		refreshTag := ""
+		if errorCode == "not_ready" {
+			title = "Connecting to Tailscale..."
+			heading = "Connecting to Tailscale network..."
+			bodyMsg = "The embedded Tailscale node is still starting. This page will retry automatically."
+			refreshTag = `<meta http-equiv="refresh" content="2">`
+		}
+		fmt.Fprintf(w, `<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    %s
+    <title>%s</title>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #111b21; color: #e9edef; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; }
+        .box { text-align: center; max-width: 460px; padding: 24px; background: #202c33; border-radius: 8px; border: 1px solid #2a3942; }
+        h2 { font-size: 18px; margin-bottom: 8px; }
+        p { font-size: 13px; color: #8696a0; line-height: 1.45; }
+    </style>
+</head>
+<body data-hidachat-tsnet-error="%s">
+    <div class="box">
+        <h2>%s</h2>
+        <p>%s</p>
+    </div>
+</body>
+</html>`, refreshTag, title, template.HTMLEscapeString(errorCode), heading, bodyMsg)
+		return
+	}
+
+	http.Error(w, "Service Unavailable ("+errorType+")", http.StatusServiceUnavailable)
+}
+
+// createProxyHandler builds the HTTP/WebSocket handler with local token auth, Origin verification,
+// and fast-fail Tailscale state checks.
+func createProxyHandler(proxy http.Handler, localToken string, proxyPort int, targetURL *url.URL, tsReady <-chan struct{}, statusFn func(context.Context) (string, string)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// 1. Verifica autenticazione locale del token (obbligatoria sia per HTTP che per WebSocket, TODO #77)
+		// 1. Verify local auth token (mandatory for both HTTP and WebSocket, TODO #77)
 		if !checkLocalAuth(r, localToken) {
 			http.Error(w, "Forbidden: Invalid HidaChat Local Token", http.StatusForbidden)
 			return
 		}
 
-		// 2. Verifica dell'Origin originale prima della riscrittura (prevenzione CSWSH e bypass cross-origin, TODO #77)
+		// 2. Verify original Origin before rewriting (prevents CSWSH and cross-origin bypass, TODO #77)
 		origin := r.Header.Get("Origin")
 		if origin != "" && !isAllowedOrigin(origin, proxyPort, targetURL) {
 			http.Error(w, "Forbidden: Invalid Origin", http.StatusForbidden)
 			return
 		}
 
-		// Rilascia sempre il cookie per le richieste successive (HttpOnly per prevenire furto token da JS)
+		// Always issue the HttpOnly cookie for subsequent requests
 		if localToken != "" {
 			http.SetCookie(w, &http.Cookie{
 				Name:     "__htok",
@@ -548,8 +631,33 @@ func createProxyHandler(proxy http.Handler, localToken string, proxyPort int, ta
 			})
 		}
 
-		// Attendi che il nodo Tailscale sia pronto prima di inoltrare la richiesta (fino a 15s)
-		if tsReady != nil {
+		// 3. Fast-fail if embedded tsnet node requires login so requests never hang indefinitely
+		if statusFn != nil {
+			state, loginURL := statusFn(r.Context())
+			if strings.EqualFold(state, "NeedsLogin") {
+				writeTsnetUnavailableResponse(w, r, "needs_login", "TAILSCALE_NEEDS_LOGIN", loginURL)
+				return
+			}
+			if !strings.EqualFold(state, "Running") {
+				if tsReady != nil {
+					select {
+					case <-tsReady:
+					case <-time.After(2 * time.Second):
+					case <-r.Context().Done():
+						return
+					}
+				}
+				state, loginURL = statusFn(r.Context())
+				if strings.EqualFold(state, "NeedsLogin") {
+					writeTsnetUnavailableResponse(w, r, "needs_login", "TAILSCALE_NEEDS_LOGIN", loginURL)
+					return
+				}
+				if !strings.EqualFold(state, "Running") {
+					writeTsnetUnavailableResponse(w, r, "not_ready", "TAILSCALE_NOT_READY", loginURL)
+					return
+				}
+			}
+		} else if tsReady != nil {
 			select {
 			case <-tsReady:
 			case <-time.After(2 * time.Second):

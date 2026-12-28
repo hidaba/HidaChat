@@ -3,6 +3,17 @@
 [![English](https://img.shields.io/badge/Language-English-blue.svg)](DONE.md)
 [![Italiano](https://img.shields.io/badge/Lingua-Italiano-green.svg)](DONE.it.md)
 
+## 2026-12-28
+
+- [x] **TASK-0146** [High] Fix embedded Tailscale (`tsnetd`) hanging indefinitely on `NeedsLogin` for Hermes and OpenClaw, improve connection diagnostics, live AuthKey restart, and post-login auto-reload
+  - Result:
+    - Updated `tsnetd/main.go` (`queryBackendState`, `writeTsnetUnavailableResponse`, `createProxyHandler`) to fast-fail with HTTP `503 Service Unavailable`, `X-HidaChat-Proxy-Error: true`, `X-HidaChat-Error-Type: TAILSCALE_NEEDS_LOGIN` / `TAILSCALE_NOT_READY`, `X-HidaChat-Login-Url`, and a `data-hidachat-tsnet-error` body marker whenever the embedded `tsnet` node is not `Running`, plus a 15-second `ResponseHeaderTimeout` on the upstream transport.
+    - Updated `AppAccounts.vb` (`_navigationCompletedHandler`) to immediately detect `data-hidachat-tsnet-error` and trigger `HandleHermesOpenClawNavigationFailureAsync` so the Tailscale login dialog appears within seconds instead of hanging.
+    - Updated `ConnectionTestPolicy.vb` (`ClassifyHttpResponse`) and `SettingsWindow.xaml.vb` (`BtnTestConnection_Click`) to check `TsnetManager.Instance.NeedsLogin` / `IsRunning` and classify `TAILSCALE_NEEDS_LOGIN` as `AuthFailed` instead of timing out with a generic timeout error.
+    - Added `TsnetManager.RestartWithAuthKeyAsync` (preserving and re-registering active routes), fixed property update order in `ApplyStatusUpdateAsync`, wired `SettingsWindow.TxtTsnetAuthKey_LostFocus` to restart `tsnetd` immediately when a new AuthKey is saved while not `Running`, and updated `MainWindow.xaml.vb` (`OnEnrollmentCompletedAsync`) to automatically reset suppression and reload Hermes/OpenClaw proxy tabs as soon as enrollment completes.
+    - Added Go unit tests (`TestProxyHandlerFastFailWhenTsnetNotRunning` in `tsnetd/main_test.go`) and VB.NET regression tests (`TestTsnetNeedsLoginFastFailAndClassification` in `Tests/SessionTests.vb`), and rebuilt `tsnetd.exe`.
+  - Verification: Passed `go test -v ./...` in `tsnetd`, `dotnet build -c Release --nologo HidaChat.vbproj` (0 warnings, 0 errors), and `dotnet run -c Release --project Tests\HidaChat.SessionTests.vbproj` (2248 passing regression assertions).
+
 ## 2026-12-26
 
 - [x] **TASK-0145** [Medium] Fix Settings language dropdown displaying `HidaChat.LanguageInfo` instead of the selected language name

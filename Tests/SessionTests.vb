@@ -497,6 +497,7 @@ Module SessionTests
             TestWhatsAppRoamingPriorityAndNetworkRetryAsync().GetAwaiter().GetResult()
             TestSingleZipBackupAndNoRecursiveBackup()
             TestLanguageComboBoxDisplay()
+            TestTsnetNeedsLoginFastFailAndClassification()
         Finally
             NetworkProfileSync.ReleaseSessionLock("unit")
             Directory.Delete(testRoot, recursive:=True)
@@ -5019,6 +5020,75 @@ Module SessionTests
                   "ModernComboBox ContentSite binds ContentTemplateSelector to ItemTemplateSelector for DisplayMemberPath support (TASK-0145)")
             Check(xamlSrc.Contains("ContentStringFormat=""{TemplateBinding SelectionBoxItemStringFormat}""", StringComparison.Ordinal),
                   "ModernComboBox ContentSite binds ContentStringFormat to SelectionBoxItemStringFormat (TASK-0145)")
+        End If
+    End Sub
+
+    Private Sub TestTsnetNeedsLoginFastFailAndClassification()
+        ' 1. Verify ConnectionTestPolicy classifies tsnetd 503 TAILSCALE_NEEDS_LOGIN as AuthFailed
+        Using respNeedsLogin As New HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+            respNeedsLogin.Headers.Add("X-HidaChat-Proxy-Error", "true")
+            respNeedsLogin.Headers.Add("X-HidaChat-Error-Type", "TAILSCALE_NEEDS_LOGIN")
+            Dim shouldFallback As Boolean = False
+            Dim res = ConnectionTestPolicy.ClassifyHttpResponse(
+                "http://127.0.0.1:18800/api/health",
+                respNeedsLogin.StatusCode,
+                respNeedsLogin.Headers,
+                New Uri("http://127.0.0.1:18800/api/health"),
+                isLastCandidate:=False,
+                shouldFallback:=shouldFallback
+            )
+            Check(res IsNot Nothing AndAlso res.State = ConnectionTestState.AuthFailed,
+                  "tsnetd 503 TAILSCALE_NEEDS_LOGIN classifies as AuthFailed instead of generic timeout (TASK-0146)")
+            Check(Not shouldFallback, "TAILSCALE_NEEDS_LOGIN does not trigger pointless fallback probing (TASK-0146)")
+        End Using
+
+        ' 2. Verify ConnectionTestPolicy classifies tsnetd 503 TAILSCALE_NOT_READY as Unreachable
+        Using respNotReady As New HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+            respNotReady.Headers.Add("X-HidaChat-Proxy-Error", "true")
+            respNotReady.Headers.Add("X-HidaChat-Error-Type", "TAILSCALE_NOT_READY")
+            Dim shouldFallback As Boolean = False
+            Dim res = ConnectionTestPolicy.ClassifyHttpResponse(
+                "http://127.0.0.1:18900/api/status",
+                respNotReady.StatusCode,
+                respNotReady.Headers,
+                New Uri("http://127.0.0.1:18900/api/status"),
+                isLastCandidate:=False,
+                shouldFallback:=shouldFallback
+            )
+            Check(res IsNot Nothing AndAlso res.State = ConnectionTestState.Unreachable,
+                  "tsnetd 503 TAILSCALE_NOT_READY classifies as Unreachable (TASK-0146)")
+            Check(Not shouldFallback, "TAILSCALE_NOT_READY does not trigger pointless fallback probing (TASK-0146)")
+        End Using
+
+        ' 3. Verify source-level integration across AppAccounts, SettingsWindow, MainWindow, and TsnetManager
+        Dim repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."))
+        Dim appAccountsPath = Path.Combine(repoRoot, "AppAccounts.vb")
+        Dim settingsWinPath = Path.Combine(repoRoot, "SettingsWindow.xaml.vb")
+        Dim mainWinPath = Path.Combine(repoRoot, "MainWindow.xaml.vb")
+        Dim tsnetMgrPath = Path.Combine(repoRoot, "TsnetManager.vb")
+
+        If File.Exists(appAccountsPath) Then
+            Dim src = File.ReadAllText(appAccountsPath)
+            Check(src.Contains("data-hidachat-tsnet-error", StringComparison.Ordinal),
+                  "AppAccounts NavigationCompleted detects tsnetd fast-fail error marker immediately (TASK-0146)")
+        End If
+        If File.Exists(settingsWinPath) Then
+            Dim src = File.ReadAllText(settingsWinPath)
+            Check(src.Contains("If TsnetManager.Instance.NeedsLogin Then", StringComparison.Ordinal),
+                  "SettingsWindow BtnTestConnection checks NeedsLogin before probing local proxy (TASK-0146)")
+            Check(src.Contains("RestartWithAuthKeyAsync", StringComparison.Ordinal),
+                  "SettingsWindow restarts tsnetd when a new AuthKey is saved while not Running (TASK-0146)")
+        End If
+        If File.Exists(mainWinPath) Then
+            Dim src = File.ReadAllText(mainWinPath)
+            Check(src.Contains("ResetTailscaleErrorSuppression()", StringComparison.Ordinal) AndAlso
+                  src.Contains("OnEnrollmentCompletedAsync", StringComparison.Ordinal),
+                  "MainWindow auto-reloads Tailscale proxy tabs upon enrollment completion (TASK-0146)")
+        End If
+        If File.Exists(tsnetMgrPath) Then
+            Dim src = File.ReadAllText(tsnetMgrPath)
+            Check(src.Contains("Public Async Function RestartWithAuthKeyAsync", StringComparison.Ordinal),
+                  "TsnetManager exposes RestartWithAuthKeyAsync preserving active routes (TASK-0146)")
         End If
     End Sub
 End Module

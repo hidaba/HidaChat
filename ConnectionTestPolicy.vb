@@ -183,13 +183,30 @@ Public Module ConnectionTestPolicy
             }
         End If
 
-        If headers IsNot Nothing AndAlso headers.Contains("X-HidaChat-Proxy-Error") AndAlso (code = 502 OrElse code = 504) Then
-            Return New ConnectionTestResult With {
-                .State = ConnectionTestState.Unreachable,
-                .StatusCode = code,
-                .EndpointUrl = probeUrl,
-                .Detail = $"Tailscale proxy could not reach destination server (HTTP {code})."
-            }
+        If headers IsNot Nothing AndAlso headers.Contains("X-HidaChat-Proxy-Error") Then
+            Dim proxyErrType As String = String.Empty
+            Dim typeValues As IEnumerable(Of String) = Nothing
+            If headers.TryGetValues("X-HidaChat-Error-Type", typeValues) AndAlso typeValues IsNot Nothing Then
+                proxyErrType = String.Join(",", typeValues).Trim()
+            End If
+
+            If String.Equals(proxyErrType, "TAILSCALE_NEEDS_LOGIN", StringComparison.OrdinalIgnoreCase) Then
+                Return New ConnectionTestResult With {
+                    .State = ConnectionTestState.AuthFailed,
+                    .StatusCode = code,
+                    .EndpointUrl = probeUrl,
+                    .Detail = "Embedded Tailscale node requires authentication (NeedsLogin)."
+                }
+            End If
+
+            If String.Equals(proxyErrType, "TAILSCALE_NOT_READY", StringComparison.OrdinalIgnoreCase) OrElse code = 502 OrElse code = 504 Then
+                Return New ConnectionTestResult With {
+                    .State = ConnectionTestState.Unreachable,
+                    .StatusCode = code,
+                    .EndpointUrl = probeUrl,
+                    .Detail = $"Tailscale proxy could not reach destination server (HTTP {code})."
+                }
+            End If
         End If
 
         If code = 401 OrElse code = 403 Then

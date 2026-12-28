@@ -5,6 +5,17 @@
 
 ---
 
+## [1.7.1-beta] - 2026-12-28
+
+### Pre-release / Beta — Fast-Fail Tailscale Integrato (`tsnetd`), Diagnostica Login e Ricaricamento Automatico
+- **Tailscale Integrato (`tsnetd/main.go`, `tsnetd/main_test.go`, `TsnetManager.vb`, `AppAccounts.vb`, `ConnectionTestPolicy.vb`, `SettingsWindow.xaml.vb`, `MainWindow.xaml.vb`, `Tests/SessionTests.vb` — TASK-0146)**:
+  - **Corretto** il blocco indefinito delle schede Hermes e OpenClaw quando il nodo Tailscale integrato della macchina (`tsnetd`) è in stato `NeedsLogin` o non ancora `Running`: `tsnetd` ora risponde immediatamente in fast-fail con HTTP `503` (`X-HidaChat-Error-Type: TAILSCALE_NEEDS_LOGIN` / `TAILSCALE_NOT_READY`, `X-HidaChat-Login-Url` e marcatore `data-hidachat-tsnet-error` nel body) e limita a 15 secondi l'attesa degli header upstream.
+  - **Corretto** `AppAccounts._navigationCompletedHandler` affinché mostri immediatamente il dialogo di connessione/login Tailscale quando `tsnetd` segnala `NeedsLogin`, invece di lasciare la scheda in caricamento infinito senza feedback.
+  - **Corretto** il test di connessione in Impostazioni → Account che scadeva in un timeout generico quando `tsnetd` richiede login; ora verifica `TsnetManager.Instance.NeedsLogin` / `IsRunning` e classifica `TAILSCALE_NEEDS_LOGIN` come `AuthFailed` con indicazione chiara dell'autenticazione richiesta.
+  - **Aggiunto** `TsnetManager.RestartWithAuthKeyAsync` così che il salvataggio di una AuthKey Tailscale in Impostazioni → Rete mentre `tsnetd` non è `Running` riavvii subito `tsnetd` con la chiave e ri-registri tutte le rotte proxy attive senza dover riavviare l'applicazione.
+  - **Migliorato** `MainWindow` (`OnEnrollmentCompletedAsync`) e `TsnetManager` (`ApplyStatusUpdateAsync`) per aggiornare `TailnetIP`/`LoginUrl` prima di `NodeState` e ricaricare automaticamente le schede proxy Hermes e OpenClaw non appena viene completata l'autenticazione Tailscale.
+  - **Aggiunto** test unitari Go (`TestProxyHandlerFastFailWhenTsnetNotRunning`) e test di regressione VB.NET (`TestTsnetNeedsLoginFastFailAndClassification`, 2248 asserzioni di regressione superate).
+
 ## [1.7.0] - 2026-12-28
 
 ### Release Stabile — Correzioni Bug, Hardening Sicurezza e Ottimizzazione Prestazioni

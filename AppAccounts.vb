@@ -1442,9 +1442,9 @@ Public Class AppAccounts
                             Await HandleHermesOpenClawNavigationFailureAsync(e.WebErrorStatus.ToString(), settings)
                             Return
                         Else
-                            ' Check for blank page, injected offline banner, or 502/504 proxy errors
+                            ' Check for blank page, injected offline banner, tsnet fast-fail error, or 502/504 proxy errors
                             Try
-                                Dim checkJs = "(function() { try { var b = document.body; if (!b) return { isBlank: true, reason: 'no_body' }; if (b.hasAttribute('data-hidachat-offline-banner')) return { isBanner: true }; var t = (b.innerText || '').trim(); var c = b.childElementCount; var title = (document.title || '').trim(); if (c === 0 && t.length === 0) return { isBlank: true, reason: 'empty_body' }; if (title.indexOf('502 Bad Gateway') >= 0 || title.indexOf('504 Gateway Timeout') >= 0 || t.indexOf('502 Bad Gateway') === 0 || t.indexOf('504 Gateway Timeout') === 0) return { isBlank: true, reason: 'proxy_gateway_error' }; return { isBlank: false }; } catch(e) { return { isBlank: false }; } })()"
+                                Dim checkJs = "(function() { try { var b = document.body; if (!b) return { isBlank: true, reason: 'no_body' }; if (b.hasAttribute('data-hidachat-offline-banner')) return { isBanner: true }; if (b.hasAttribute('data-hidachat-tsnet-error')) return { isBlank: true, reason: 'tsnet_' + (b.getAttribute('data-hidachat-tsnet-error') || 'unavailable') }; var t = (b.innerText || '').trim(); var c = b.childElementCount; var title = (document.title || '').trim(); if (c === 0 && t.length === 0) return { isBlank: true, reason: 'empty_body' }; if (title.indexOf('502 Bad Gateway') >= 0 || title.indexOf('504 Gateway Timeout') >= 0 || t.indexOf('502 Bad Gateway') === 0 || t.indexOf('504 Gateway Timeout') === 0) return { isBlank: true, reason: 'proxy_gateway_error' }; return { isBlank: false }; } catch(e) { return { isBlank: false }; } })()"
                                 Dim jsonResult = Await WebView.CoreWebView2.ExecuteScriptAsync(checkJs)
                                 If Not String.IsNullOrWhiteSpace(jsonResult) AndAlso jsonResult <> "null" Then
                                     Using doc = JsonDocument.Parse(jsonResult)

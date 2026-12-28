@@ -165,10 +165,22 @@ Public Class MainWindow
             ' 1. Carica le impostazioni utente dal file JSON
             Await _settingsController.LoadSettingsAsync()
 
-            ' Configura TsnetManager con le credenziali e il rilascio della chiave post-enrollment (TODO #60)
+            ' Configure TsnetManager credentials, one-time auth key cleanup, and automatic proxy tab reload on enrollment (TODO #60, TASK-0146)
             TsnetManager.Instance.AuthKeyProvider = Function() _settingsController.TsnetAuthKey
             TsnetManager.Instance.OnEnrollmentCompletedAsync = Async Function()
                 Await _settingsController.ClearTsnetAuthKeyAfterEnrollmentAsync()
+                If _accountManager IsNot Nothing AndAlso Application.Current IsNot Nothing Then
+                    Await Application.Current.Dispatcher.InvokeAsync(Async Function()
+                        For Each acc In _accountManager.Accounts.Where(Function(a) a.PlatformDefinition.RequiresLocalProxy AndAlso a.TailscaleIntegration).ToList()
+                            Try
+                                acc.ResetTailscaleErrorSuppression()
+                                Await acc.ReloadAsync(forceUpdateProxy:=True)
+                            Catch exReload As Exception
+                                AppLogger.LogApp($"[TsnetManager] Auto-reload after enrollment failed for account {acc.Id}: {exReload.Message}")
+                            End Try
+                        Next
+                    End Function)
+                End If
             End Function
             
             ' 2. Verifica che il runtime Microsoft Edge WebView2 sia installato nel sistema

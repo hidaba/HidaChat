@@ -5,6 +5,17 @@
 
 ---
 
+## [1.7.1-beta] - 2026-12-28
+
+### Pre-release / Beta — Embedded Tailscale (`tsnetd`) Fast-Fail, Login Diagnostics & Auto-Reload
+- **Embedded Tailscale (`tsnetd/main.go`, `tsnetd/main_test.go`, `TsnetManager.vb`, `AppAccounts.vb`, `ConnectionTestPolicy.vb`, `SettingsWindow.xaml.vb`, `MainWindow.xaml.vb`, `Tests/SessionTests.vb` — TASK-0146)**:
+  - **Fixed** Hermes and OpenClaw tabs hanging indefinitely when the per-machine embedded Tailscale node (`tsnetd`) is in `NeedsLogin` or not yet `Running`: `tsnetd` now fast-fails with HTTP `503` (`X-HidaChat-Error-Type: TAILSCALE_NEEDS_LOGIN` / `TAILSCALE_NOT_READY`, `X-HidaChat-Login-Url`, and `data-hidachat-tsnet-error` body marker) and bounds upstream response header wait to 15 seconds.
+  - **Fixed** `AppAccounts._navigationCompletedHandler` immediately triggering the Tailscale connection/login dialog when `tsnetd` reports `NeedsLogin`, instead of leaving the tab spinning without feedback.
+  - **Fixed** Settings → Accounts → Test Connection timing out with a generic timeout error when `tsnetd` requires login; it now checks `TsnetManager.Instance.NeedsLogin` / `IsRunning` and classifies `TAILSCALE_NEEDS_LOGIN` as `AuthFailed` with a clear login prompt.
+  - **Added** `TsnetManager.RestartWithAuthKeyAsync` so saving a Tailscale AuthKey in Settings → Network while `tsnetd` is not `Running` immediately restarts `tsnetd` with the key and re-registers all active proxy routes without requiring an application restart.
+  - **Improved** `MainWindow` (`OnEnrollmentCompletedAsync`) and `TsnetManager` (`ApplyStatusUpdateAsync`) to update `TailnetIP`/`LoginUrl` before `NodeState` and automatically reload Hermes and OpenClaw proxy tabs as soon as Tailscale authentication completes.
+  - **Added** Go unit tests (`TestProxyHandlerFastFailWhenTsnetNotRunning`) and VB.NET regression tests (`TestTsnetNeedsLoginFastFailAndClassification`, 2248 passing regression assertions).
+
 ## [1.7.0] - 2026-12-28
 
 ### Stable Release — Bug Fixes, Security Hardening & Performance Optimization

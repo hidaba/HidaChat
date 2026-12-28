@@ -3,6 +3,17 @@
 [![Italiano](https://img.shields.io/badge/Lingua-Italiano-green.svg)](DONE.it.md)
 [![English](https://img.shields.io/badge/Language-English-blue.svg)](DONE.md)
 
+## 2026-12-28
+
+- [x] **TASK-0146** [Alta] Correggere il blocco indefinito di Tailscale integrato (`tsnetd`) in stato `NeedsLogin` per Hermes e OpenClaw, migliorare la diagnostica di connessione, il riavvio immediato con AuthKey e il ricaricamento automatico post-login
+  - Risultato:
+    - Aggiornato `tsnetd/main.go` (`queryBackendState`, `writeTsnetUnavailableResponse`, `createProxyHandler`) per rispondere immediatamente in fast-fail con HTTP `503 Service Unavailable`, header `X-HidaChat-Proxy-Error: true`, `X-HidaChat-Error-Type: TAILSCALE_NEEDS_LOGIN` / `TAILSCALE_NOT_READY`, `X-HidaChat-Login-Url` e marcatore `data-hidachat-tsnet-error` nel body ogni volta che il nodo `tsnet` non è in stato `Running`, oltre a un `ResponseHeaderTimeout` di 15 secondi sul transport upstream.
+    - Aggiornato `AppAccounts.vb` (`_navigationCompletedHandler`) per rilevare immediatamente `data-hidachat-tsnet-error` ed invocare `HandleHermesOpenClawNavigationFailureAsync` così da mostrare subito il dialogo con il pulsante di login Tailscale anziché restare bloccato.
+    - Aggiornato `ConnectionTestPolicy.vb` (`ClassifyHttpResponse`) e `SettingsWindow.xaml.vb` (`BtnTestConnection_Click`) per verificare `TsnetManager.Instance.NeedsLogin` / `IsRunning` e classificare `TAILSCALE_NEEDS_LOGIN` come `AuthFailed` anziché scadere in un errore di timeout generico.
+    - Aggiunto `TsnetManager.RestartWithAuthKeyAsync` (preservando e ri-registrando le rotte attive), corretto l'ordine di aggiornamento delle proprietà in `ApplyStatusUpdateAsync`, collegato `SettingsWindow.TxtTsnetAuthKey_LostFocus` per riavviare subito `tsnetd` al salvataggio di una nuova AuthKey quando non è `Running`, e aggiornato `MainWindow.xaml.vb` (`OnEnrollmentCompletedAsync`) per resettare la soppressione e ricaricare automaticamente le schede Hermes/OpenClaw al completamento dell'autenticazione Tailscale.
+    - Aggiunti test unitari Go (`TestProxyHandlerFastFailWhenTsnetNotRunning` in `tsnetd/main_test.go`) e test di regressione VB.NET (`TestTsnetNeedsLoginFastFailAndClassification` in `Tests/SessionTests.vb`), e ricompilato `tsnetd.exe`.
+  - Verifica: Superati `go test -v ./...` in `tsnetd`, `dotnet build -c Release --nologo HidaChat.vbproj` (0 avvisi, 0 errori) e `dotnet run -c Release --project Tests\HidaChat.SessionTests.vbproj` (2248 asserzioni di regressione superate).
+
 ## 2026-12-26
 
 - [x] **TASK-0145** [Media] Correggere il menu lingua nelle Impostazioni che mostrava `HidaChat.LanguageInfo` invece del nome della lingua scelta
