@@ -1513,6 +1513,9 @@ Public Class AppAccounts
 
                         ' Iniezione CSS personalizzato utente (TODO #43)
                         Await ApplyCustomCssAsync(settings.CustomCss, settings.EnableCustomCss)
+
+                        ' Apply Privacy Mode blur shield when enabled (TASK-0046)
+                        Await ApplyPrivacyModeAsync(settings.PrivacyModeEnabled)
                     End If
                 Catch ex As Exception
                     Debug.WriteLine($"Error in _navigationCompletedHandler for account {Id}: {ex.Message}")
@@ -1618,6 +1621,20 @@ Public Class AppAccounts
                 Await WebView.CoreWebView2.ExecuteScriptAsync(script)
             Catch ex As Exception
                 Debug.WriteLine($"Error applying custom CSS to account {Id}: {ex.Message}")
+            End Try
+        End If
+    End Function
+
+    ''' <summary>
+    ''' Injects or removes the Privacy Mode anti-snooping blur stylesheet inside the WebView2 instance (TASK-0046).
+    ''' </summary>
+    Public Async Function ApplyPrivacyModeAsync(enabled As Boolean) As Task
+        If WebView IsNot Nothing AndAlso WebView.CoreWebView2 IsNot Nothing Then
+            Try
+                Dim script = PrivacyModePolicy.GetPrivacyModeScript(PlatformType, enabled)
+                Await WebView.CoreWebView2.ExecuteScriptAsync(script)
+            Catch ex As Exception
+                Debug.WriteLine($"Error applying privacy mode to account {Id}: {ex.Message}")
             End Try
         End If
     End Function

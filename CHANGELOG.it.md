@@ -5,6 +5,16 @@
 
 ---
 
+## [1.7.2-beta] - 2026-12-29
+
+### Pre-release / Beta — Modalità Privacy / Anti-Sbircio (Blur Shield)
+- **Modalità Privacy / Screen Share Shield (`PrivacyModePolicy.vb`, `UI/Icons/IconManager.vb`, `SettingsController.vb`, `AppAccounts.vb`, `MainWindow.xaml`, `MainWindow.xaml.vb`, `Localization.vb`, `Constants.vb`, `Tests/SessionTests.vb` — TASK-0046)**:
+  - **Aggiunto** la Modalità Privacy ad attivazione rapida (pulsante `BtnPrivacyMode` nella barra del titolo e scorciatoia da tastiera `Alt+P`) che applica una sfocatura CSS (`filter: blur(5px)`) su messaggi, anteprime recenti nella sidebar, contenuti multimediali (immagini/video) e nomi dei contatti su WhatsApp, Telegram, Discord, OpenClaw ed Hermes Agent.
+  - **Aggiunto** lo svelamento fluido al passaggio del mouse (`:hover` con transizione `0.2s ease-in-out`) per visualizzare temporaneamente singoli messaggi, contatti o media solo mentre il puntatore è sopra di essi.
+  - **Aggiunto** la persistenza dello stato `PrivacyModeEnabled` in `settings.json` con sincronizzazione immediata su tutte le schede WebView2 aperte e riapplicazione automatica ad ogni navigazione o ricaricamento.
+  - **Aggiunto** le icone vettoriali Fluent `Eye` e `EyeOff` in `IconManager.vb` e 3 stringhe UI localizzate (`privacy_mode`, `privacy_mode_enable_tooltip`, `privacy_mode_disable_tooltip`) in tutte e 5 le lingue supportate (`en`, `it`, `fr`, `es`, `de`).
+  - **Aggiunto** test di regressione (`TestPrivacyModeBlurShield`, 2299 asserzioni di regressione superate).
+
 ## [1.7.1-beta] - 2026-12-28
 
 ### Pre-release / Beta — Fast-Fail Tailscale Integrato (`tsnetd`), Diagnostica Login e Ricaricamento Automatico

@@ -231,6 +231,7 @@ Public Class MainWindow
             AddHandler _dndTimer.Tick, AddressOf CheckDndExpiry
             _dndTimer.Start()
             UpdateDndState()
+            UpdatePrivacyModeState()
 
             ' 12. Configura il timer periodico per l'ibernazione delle schede inattive (TODO #50)
             _hibernationTimer = New System.Windows.Threading.DispatcherTimer With {
@@ -1627,12 +1628,17 @@ Public Class MainWindow
                 For Each acc In _accountManager.Accounts
                     Await acc.ApplyCustomCssAsync(_settingsController.CustomCss, _settingsController.EnableCustomCss)
                 Next
+            ElseIf e.PropertyName = NameOf(SettingsController.PrivacyModeEnabled) Then
+                UpdatePrivacyModeState()
+                For Each acc In _accountManager.Accounts
+                    Await acc.ApplyPrivacyModeAsync(_settingsController.PrivacyModeEnabled)
+                Next
             ElseIf e.PropertyName = NameOf(SettingsController.Language) Then
                 UpdateOnlineIndicator()
-            UpdateMuteActiveTabState()
-                UpdateDndState()
-                UpdateAddAccountButtonState()
                 UpdateMuteActiveTabState()
+                UpdateDndState()
+                UpdatePrivacyModeState()
+                UpdateAddAccountButtonState()
             ElseIf e.PropertyName = NameOf(SettingsController.IsDndEnabled) OrElse e.PropertyName = NameOf(SettingsController.DndUntil) OrElse e.PropertyName = NameOf(SettingsController.DndDurationMode) OrElse e.PropertyName = NameOf(SettingsController.IsDndActive) Then
                 UpdateDndState()
             End If
@@ -1750,6 +1756,7 @@ Public Class MainWindow
 
         UpdateMuteActiveTabState()
         UpdateDndState()
+        UpdatePrivacyModeState()
     End Function
 
     ''' <summary>
@@ -1794,6 +1801,37 @@ Public Class MainWindow
                 End Function)
             End If
         End Sub
+    End Sub
+
+    ' --- Privacy Mode / Anti-Snooping Blur Shield (TASK-0046) ---
+
+    Private Async Sub BtnPrivacyMode_Click(sender As Object, e As RoutedEventArgs)
+        Await TogglePrivacyModeAsync()
+    End Sub
+
+    Private Async Function TogglePrivacyModeAsync() As Task
+        If _settingsController Is Nothing Then Return
+        Dim nextState = Not _settingsController.PrivacyModeEnabled
+        Await _settingsController.SetPrivacyModeAsync(nextState)
+    End Function
+
+    Private Sub UpdatePrivacyModeState()
+        If BtnPrivacyMode Is Nothing OrElse PrivacyModeIcon Is Nothing OrElse PrivacyActiveDot Is Nothing Then Return
+
+        Dim isPrivacy = _settingsController IsNot Nothing AndAlso _settingsController.PrivacyModeEnabled
+        Dim loc = _settingsController?.Localizations
+        Dim palette = ThemeManager.Instance.CurrentPalette
+
+        PrivacyModeIcon.Data = UI.Icons.IconManager.GetGeometry(If(isPrivacy, UI.Icons.IconKey.EyeOff, UI.Icons.IconKey.Eye))
+        If isPrivacy Then
+            PrivacyModeIcon.Fill = BrushCache.GetBrush(palette.Accent)
+            PrivacyActiveDot.Visibility = Visibility.Visible
+            BtnPrivacyMode.ToolTip = If(loc IsNot Nothing, loc.Get("privacy_mode_disable_tooltip"), "Privacy Mode active — Click or press Alt+P to disable")
+        Else
+            PrivacyModeIcon.Fill = BrushCache.GetBrush(palette.TextSecondary)
+            PrivacyActiveDot.Visibility = Visibility.Collapsed
+            BtnPrivacyMode.ToolTip = If(loc IsNot Nothing, loc.Get("privacy_mode_enable_tooltip"), "Enable Privacy Mode / Blur Shield (Alt+P)")
+        End If
     End Sub
 
     ' --- Gestione Modalità Non Disturbare / Focus Mode (TODO #47) ---
@@ -1969,6 +2007,14 @@ Public Class MainWindow
             If curAcc IsNot Nothing Then
                 CopyAccountLinkToClipboard(curAcc)
             End If
+            Return
+        End If
+
+        ' 10. Toggle Privacy Mode / Anti-Snooping Blur Shield (Alt+P) (TASK-0046)
+        Dim actualKey = If(e.Key = Key.System, e.SystemKey, e.Key)
+        If isAlt AndAlso Not isCtrl AndAlso Not isShift AndAlso actualKey = Key.P Then
+            e.Handled = True
+            Await TogglePrivacyModeAsync()
             Return
         End If
     End Sub

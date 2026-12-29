@@ -450,6 +450,20 @@ Public Class SettingsController
         End Set
     End Property
 
+    ' --- Privacy Mode / Anti-Snooping Blur Shield (TASK-0046) ---
+    Private _privacyModeEnabled As Boolean = False
+    ''' <summary>Indicates whether Privacy Mode (CSS blur shield with hover reveal) is active.</summary>
+    Public Property PrivacyModeEnabled As Boolean
+        Get
+            Return _privacyModeEnabled
+        End Get
+        Set(value As Boolean)
+            If _privacyModeEnabled <> value Then
+                _privacyModeEnabled = value
+                NotifyPropertyChanged()
+            End If
+        End Set
+    End Property
 
     ' --- Correttore Ortografico (TODO #44) ---
     Private _enableSpellcheck As Boolean = True
@@ -1072,6 +1086,7 @@ Public Class SettingsController
         _showTranslateAllMessagesButton = GetBoolSetting(settings, "showTranslateAllMessagesButton", True)
         _showMessagePopup = GetBoolSetting(settings, "showMessagePopup", True)
         _enableCustomCss = GetBoolSetting(settings, "enableCustomCss", False)
+        _privacyModeEnabled = GetBoolSetting(settings, "privacyModeEnabled", False)
         _enableSpellcheck = GetBoolSetting(settings, "enableSpellcheck", True)
         _suppressNetworkDriveWarning = GetBoolSetting(settings, "suppressNetworkDriveWarning", False)
         _enableNetworkProfileStaging = GetBoolSetting(settings, "enableNetworkProfileStaging", True)
@@ -1354,6 +1369,15 @@ Public Class SettingsController
         _cachedSettings("isDndEnabled") = IsDndEnabled
         _cachedSettings("dndUntil") = If(DndUntil.HasValue, DndUntil.Value.ToString("o"), Nothing)
         _cachedSettings("dndDurationMode") = DndDurationMode
+        _dirty = True
+        Dim ignore = FlushAfterDebounceAsync()
+    End Function
+
+    ''' <summary>Sets and persists the Privacy Mode (anti-snooping blur shield) state (TASK-0046).</summary>
+    Public Async Function SetPrivacyModeAsync(enabled As Boolean) As Task
+        PrivacyModeEnabled = enabled
+        If _cachedSettings Is Nothing Then Await ReadSettingsAsync()
+        _cachedSettings("privacyModeEnabled") = _privacyModeEnabled
         _dirty = True
         Dim ignore = FlushAfterDebounceAsync()
     End Function

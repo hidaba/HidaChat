@@ -3,6 +3,18 @@
 [![English](https://img.shields.io/badge/Language-English-blue.svg)](DONE.md)
 [![Italiano](https://img.shields.io/badge/Lingua-Italiano-green.svg)](DONE.it.md)
 
+## 2026-12-29
+
+- [x] **TASK-0046** [High] Privacy Mode / Anti-Snooping (Blur Mode / Screen Share Shield)
+  - Result:
+    - Created `PrivacyModePolicy.vb` generating platform-specific CSS blur stylesheets (`filter: blur(5px) !important` with `0.2s ease-in-out` transition and `:hover` reveal) and idempotent JavaScript injection/removal scripts across WhatsApp, Telegram, Discord, OpenClaw, and Hermes Agent.
+    - Added `IconKey.Eye` and `IconKey.EyeOff` vector icons in `UI/Icons/IconManager.vb`.
+    - Added persisted `PrivacyModeEnabled` property and `SetPrivacyModeAsync` in `SettingsController.vb`, and `ApplyPrivacyModeAsync` in `AppAccounts.vb` (applied automatically on navigation completion and live-toggled across all open tabs).
+    - Added the `BtnPrivacyMode` quick-toggle button (with active indicator dot and Fluent Design theme tokens) in `MainWindow.xaml` and wired click + `Alt+P` (`e.SystemKey`) keyboard shortcut handling in `MainWindow.xaml.vb`.
+    - Added localized UI strings (`privacy_mode`, `privacy_mode_enable_tooltip`, `privacy_mode_disable_tooltip`) across all 5 languages (`en`, `it`, `fr`, `es`, `de`) in `Localization.vb`.
+    - Added `TestPrivacyModeBlurShield` regression tests in `Tests/SessionTests.vb` (included `PrivacyModePolicy.vb` in `Tests/HidaChat.SessionTests.vbproj`).
+  - Verification: Passed `dotnet build -c Release --nologo WhatsAppVB\HidaChat.vbproj` (0 warnings, 0 errors) and `dotnet run -c Release --project WhatsAppVB\Tests\HidaChat.SessionTests.vbproj` (2299 passing regression assertions).
+
 ## 2026-12-28
 
 - [x] **TASK-0146** [High] Fix embedded Tailscale (`tsnetd`) hanging indefinitely on `NeedsLogin` for Hermes and OpenClaw, improve connection diagnostics, live AuthKey restart, and post-login auto-reload

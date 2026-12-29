@@ -3,6 +3,18 @@
 [![Italiano](https://img.shields.io/badge/Lingua-Italiano-green.svg)](DONE.it.md)
 [![English](https://img.shields.io/badge/Language-English-blue.svg)](DONE.md)
 
+## 2026-12-29
+
+- [x] **TASK-0046** [Alta] Modalità Privacy / Anti-Sbircio (Blur Mode / Screen Share Shield)
+  - Risultato:
+    - Creato `PrivacyModePolicy.vb` per generare fogli di stile CSS specifici per piattaforma (`filter: blur(5px) !important` con transizione fluida `0.2s ease-in-out` e svelamento su `:hover`) e script JavaScript idempotenti di iniezione/rimozione su WhatsApp, Telegram, Discord, OpenClaw ed Hermes Agent.
+    - Aggiunte le icone vettoriali `IconKey.Eye` e `IconKey.EyeOff` in `UI/Icons/IconManager.vb`.
+    - Aggiunte la proprietà persistente `PrivacyModeEnabled` e `SetPrivacyModeAsync` in `SettingsController.vb` e `ApplyPrivacyModeAsync` in `AppAccounts.vb` (applicata automaticamente al completamento della navigazione e attivabile/disattivabile in tempo reale su tutte le schede aperte).
+    - Aggiunto il pulsante rapido `BtnPrivacyMode` nella barra del titolo in `MainWindow.xaml` (con indicatore di stato attivo e token del tema Fluent Design) e collegati click e scorciatoia da tastiera `Alt+P` (`e.SystemKey`) in `MainWindow.xaml.vb`.
+    - Aggiunte le stringhe UI localizzate (`privacy_mode`, `privacy_mode_enable_tooltip`, `privacy_mode_disable_tooltip`) in tutte e 5 le lingue (`en`, `it`, `fr`, `es`, `de`) in `Localization.vb`.
+    - Aggiunti i test di regressione `TestPrivacyModeBlurShield` in `Tests/SessionTests.vb` (con inclusione di `PrivacyModePolicy.vb` in `Tests/HidaChat.SessionTests.vbproj`).
+  - Verifica: Superati `dotnet build -c Release --nologo WhatsAppVB\HidaChat.vbproj` (0 avvisi, 0 errori) e `dotnet run -c Release --project WhatsAppVB\Tests\HidaChat.SessionTests.vbproj` (2299 asserzioni di regressione superate).
+
 ## 2026-12-28
 
 - [x] **TASK-0146** [Alta] Correggere il blocco indefinito di Tailscale integrato (`tsnetd`) in stato `NeedsLogin` per Hermes e OpenClaw, migliorare la diagnostica di connessione, il riavvio immediato con AuthKey e il ricaricamento automatico post-login

@@ -498,6 +498,7 @@ Module SessionTests
             TestSingleZipBackupAndNoRecursiveBackup()
             TestLanguageComboBoxDisplay()
             TestTsnetNeedsLoginFastFailAndClassification()
+            TestPrivacyModeBlurShield()
         Finally
             NetworkProfileSync.ReleaseSessionLock("unit")
             Directory.Delete(testRoot, recursive:=True)
@@ -5089,6 +5090,98 @@ Module SessionTests
             Dim src = File.ReadAllText(tsnetMgrPath)
             Check(src.Contains("Public Async Function RestartWithAuthKeyAsync", StringComparison.Ordinal),
                   "TsnetManager exposes RestartWithAuthKeyAsync preserving active routes (TASK-0146)")
+        End If
+    End Sub
+
+    Private Sub TestPrivacyModeBlurShield()
+        ' 1. Verify default blur radius and selector coverage for all 5 platforms
+        Check(PrivacyModePolicy.DefaultBlurPx = 5, "PrivacyModePolicy default blur radius is 5px (TASK-0046)")
+        For Each platform In {ChatPlatform.WhatsApp, ChatPlatform.Telegram, ChatPlatform.Discord, ChatPlatform.OpenClaw, ChatPlatform.Hermes}
+            Dim selectors = PrivacyModePolicy.GetBlurSelectors(platform)
+            Check(selectors IsNot Nothing AndAlso selectors.Count >= 6,
+                  $"PrivacyModePolicy provides blur selectors for {platform} (TASK-0046)")
+
+            Dim css = PrivacyModePolicy.BuildPrivacyCss(platform)
+            Check(css.Contains("filter: blur(5px) !important;", StringComparison.Ordinal),
+                  $"Privacy CSS for {platform} applies 5px blur filter (TASK-0046)")
+            Check(css.Contains("transition: filter 0.2s ease-in-out !important;", StringComparison.Ordinal),
+                  $"Privacy CSS for {platform} defines smooth reveal transition (TASK-0046)")
+            Check(css.Contains(":hover", StringComparison.Ordinal) AndAlso css.Contains("filter: none !important;", StringComparison.Ordinal),
+                  $"Privacy CSS for {platform} reveals content on hover (TASK-0046)")
+        Next
+
+        ' 2. Verify blur radius clamping
+        Dim clampedMinCss = PrivacyModePolicy.BuildPrivacyCss(ChatPlatform.WhatsApp, 0)
+        Check(clampedMinCss.Contains("filter: blur(1px) !important;", StringComparison.Ordinal),
+              "PrivacyModePolicy clamps blur radius below minimum to 1px (TASK-0046)")
+        Dim clampedMaxCss = PrivacyModePolicy.BuildPrivacyCss(ChatPlatform.WhatsApp, 99)
+        Check(clampedMaxCss.Contains("filter: blur(24px) !important;", StringComparison.Ordinal),
+              "PrivacyModePolicy clamps blur radius above maximum to 24px (TASK-0046)")
+
+        ' 3. Verify enable/disable JS injection scripts
+        Dim enableScript = PrivacyModePolicy.GetPrivacyModeScript(ChatPlatform.WhatsApp, True)
+        Check(enableScript.Contains(PrivacyModePolicy.StyleElementId, StringComparison.Ordinal),
+              "Enable privacy script targets hidachat-privacy-blur-css style element (TASK-0046)")
+        Check(enableScript.Contains("var enabled = true;", StringComparison.Ordinal),
+              "Enable privacy script sets enabled=true (TASK-0046)")
+        Check(enableScript.Contains("setAttribute(attrName, 'true')", StringComparison.Ordinal),
+              "Enable privacy script marks documentElement with data-hidachat-privacy (TASK-0046)")
+
+        Dim disableScript = PrivacyModePolicy.GetPrivacyModeScript(ChatPlatform.WhatsApp, False)
+        Check(disableScript.Contains("var enabled = false;", StringComparison.Ordinal),
+              "Disable privacy script sets enabled=false (TASK-0046)")
+        Check(disableScript.Contains("removeChild(styleEl)", StringComparison.Ordinal) AndAlso
+              disableScript.Contains("removeAttribute(attrName)", StringComparison.Ordinal),
+              "Disable privacy script removes style element and root attribute cleanly (TASK-0046)")
+
+        ' 4. Verify Eye and EyeOff icons are registered in IconManager
+        Check(Not String.IsNullOrWhiteSpace(UI.Icons.IconManager.GetPathData(UI.Icons.IconKey.Eye)),
+              "IconManager registers Eye vector path (TASK-0046)")
+        Check(Not String.IsNullOrWhiteSpace(UI.Icons.IconManager.GetPathData(UI.Icons.IconKey.EyeOff)),
+              "IconManager registers EyeOff vector path (TASK-0046)")
+
+        ' 5. Verify 5-language localization keys for Privacy Mode
+        Dim privacyKeys = {"privacy_mode", "privacy_mode_enable_tooltip", "privacy_mode_disable_tooltip"}
+        For Each langCode In {"en", "it", "fr", "es", "de"}
+            Dim loc = AppLocalizations.CreateForLanguage(langCode)
+            For Each key In privacyKeys
+                Dim val = loc.Get(key)
+                Check(Not String.IsNullOrWhiteSpace(val) AndAlso Not String.Equals(val, key, StringComparison.Ordinal),
+                      $"Localization key '{key}' is translated for '{langCode}' (TASK-0046)")
+            Next
+        Next
+
+        ' 6. Verify source-level wiring in MainWindow, SettingsController, and AppAccounts
+        Dim repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."))
+        Dim mainXamlPath = Path.Combine(repoRoot, "MainWindow.xaml")
+        Dim mainVbPath = Path.Combine(repoRoot, "MainWindow.xaml.vb")
+        Dim settingsCtrlPath = Path.Combine(repoRoot, "SettingsController.vb")
+        Dim appAccountsPath = Path.Combine(repoRoot, "AppAccounts.vb")
+
+        If File.Exists(mainXamlPath) Then
+            Dim xaml = File.ReadAllText(mainXamlPath)
+            Check(xaml.Contains("x:Name=""BtnPrivacyMode""", StringComparison.Ordinal) AndAlso
+                  xaml.Contains("Click=""BtnPrivacyMode_Click""", StringComparison.Ordinal),
+                  "MainWindow.xaml includes title bar BtnPrivacyMode button (TASK-0046)")
+        End If
+        If File.Exists(mainVbPath) Then
+            Dim src = File.ReadAllText(mainVbPath)
+            Check(src.Contains("e.SystemKey", StringComparison.Ordinal) AndAlso
+                  src.Contains("actualKey = Key.P", StringComparison.Ordinal) AndAlso
+                  src.Contains("TogglePrivacyModeAsync()", StringComparison.Ordinal),
+                  "MainWindow.xaml.vb handles Alt+P via SystemKey and toggles Privacy Mode (TASK-0046)")
+        End If
+        If File.Exists(settingsCtrlPath) Then
+            Dim src = File.ReadAllText(settingsCtrlPath)
+            Check(src.Contains("Public Property PrivacyModeEnabled As Boolean", StringComparison.Ordinal) AndAlso
+                  src.Contains("Public Async Function SetPrivacyModeAsync", StringComparison.Ordinal),
+                  "SettingsController exposes and persists PrivacyModeEnabled (TASK-0046)")
+        End If
+        If File.Exists(appAccountsPath) Then
+            Dim src = File.ReadAllText(appAccountsPath)
+            Check(src.Contains("Public Async Function ApplyPrivacyModeAsync", StringComparison.Ordinal) AndAlso
+                  src.Contains("Await ApplyPrivacyModeAsync(settings.PrivacyModeEnabled)", StringComparison.Ordinal),
+                  "AppAccounts applies Privacy Mode on navigation and live toggle (TASK-0046)")
         End If
     End Sub
 End Module

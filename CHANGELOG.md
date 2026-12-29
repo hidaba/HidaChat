@@ -5,6 +5,16 @@
 
 ---
 
+## [1.7.2-beta] - 2026-12-29
+
+### Pre-release / Beta — Privacy Mode / Anti-Snooping Blur Shield
+- **Privacy Mode / Screen Share Shield (`PrivacyModePolicy.vb`, `UI/Icons/IconManager.vb`, `SettingsController.vb`, `AppAccounts.vb`, `MainWindow.xaml`, `MainWindow.xaml.vb`, `Localization.vb`, `Constants.vb`, `Tests/SessionTests.vb` — TASK-0046)**:
+  - **Added** quick-activation Privacy Mode (`BtnPrivacyMode` in the title bar and `Alt+P` keyboard shortcut) applying CSS blurring (`filter: blur(5px)`) to messages, recent sidebar previews, media (images/videos), and contact names across WhatsApp, Telegram, Discord, OpenClaw, and Hermes Agent.
+  - **Added** smooth pointer hover reveal (`:hover` with `0.2s ease-in-out` transition) so individual messages, contacts, or media are revealed only while hovering over them.
+  - **Added** persistent `PrivacyModeEnabled` state in `settings.json` with instant live synchronization across all open WebView2 tabs and automatic re-application on page navigation/reload.
+  - **Added** `Eye` and `EyeOff` Fluent vector icons in `IconManager.vb` and 3 localized UI strings (`privacy_mode`, `privacy_mode_enable_tooltip`, `privacy_mode_disable_tooltip`) across all 5 supported languages (`en`, `it`, `fr`, `es`, `de`).
+  - **Added** regression tests (`TestPrivacyModeBlurShield`, 2299 passing regression assertions).
+
 ## [1.7.1-beta] - 2026-12-28
 
 ### Pre-release / Beta — Embedded Tailscale (`tsnetd`) Fast-Fail, Login Diagnostics & Auto-Reload

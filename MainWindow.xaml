@@ -201,6 +201,16 @@
                               Fill="{DynamicResource AccentBrush}" Width="16" Height="16" Stretch="Uniform"/>
                     </Button>
 
+                    <!-- Privacy Mode / Anti-Snooping Blur Shield Button (TASK-0046) -->
+                    <Button x:Name="BtnPrivacyMode" Click="BtnPrivacyMode_Click" Width="32" Height="32" Margin="0,0,4,0" ToolTip="Enable Privacy Mode / Blur Shield (Alt+P)" AutomationProperties.Name="Privacy Mode" Style="{StaticResource HeaderIconButtonStyle}">
+                        <Grid>
+                            <Path x:Name="PrivacyModeIcon"
+                                  Data="M12,9A3,3 0 0,0 9,12A3,3 0 0,0 12,15A3,3 0 0,0 15,12A3,3 0 0,0 12,9M12,17A5,5 0 0,1 7,12A5,5 0 0,1 12,7A5,5 0 0,1 17,12A5,5 0 0,1 12,17M12,4.5C7,4.5 2.73,7.61 1,12C2.73,16.39 7,19.5 12,19.5C17,19.5 21.27,16.39 23,12C21.27,7.61 17,4.5 12,4.5Z"
+                                  Fill="{DynamicResource TextSecondaryBrush}" Width="16" Height="16" Stretch="Uniform"/>
+                            <Ellipse x:Name="PrivacyActiveDot" Width="6" Height="6" Fill="{DynamicResource AccentBrush}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-2,-2,0" Visibility="Collapsed"/>
+                        </Grid>
+                    </Button>
+
                     <!-- Do Not Disturb (Focus Mode) Button -->
                     <Button x:Name="BtnDnd" Click="BtnDnd_Click" Width="32" Height="32" Margin="0,0,4,0" ToolTip="Do Not Disturb" AutomationProperties.Name="Do Not Disturb" Style="{StaticResource HeaderIconButtonStyle}">
                         <Button.ContextMenu>
