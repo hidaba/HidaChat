@@ -5,6 +5,16 @@
 
 ---
 
+## [1.7.3-beta] - 2026-12-30
+
+### Pre-release / Beta — Blocco dell'Applicazione con PIN / Master Password (App Lock)
+- **Blocco dell'Applicazione (`AppLockPolicy.vb`, `UI/Icons/IconManager.vb`, `SettingsController.vb`, `SettingsWindow.xaml`, `SettingsWindow.xaml.vb`, `MainWindow.xaml`, `MainWindow.xaml.vb`, `Localization.vb`, `Constants.vb`, `Tests/SessionTests.vb` — TASK-0048)**:
+  - **Aggiunto** il Blocco dell'Applicazione opzionale con PIN o Master Password (**disabilitato di default** in Impostazioni → Generale → Sicurezza e Blocco App) con supporto a blocco automatico all'avvio, blocco per inattività configurabile (`Mai`, `5`, `15`, `30`, `60` minuti tramite Win32 `GetLastInputInfo`) e blocco manuale istantaneo tramite `Ctrl+L` o pulsante nella barra del titolo.
+  - **Sicurezza**: Memorizzazione portabile di PIN / Master Password come hash salato PBKDF2-HMAC-SHA256 (`100.000` iterazioni) in `data/settings.json` con verifica in tempo costante, cooldown progressivo dopo ripetuti tentativi falliti e verifica obbligatoria del PIN attuale per modificare il PIN o disattivare il blocco.
+  - **Aggiunto** l'overlay modale WPF `AppLockOverlay` che nasconde e disabilita le istanze WebView2 e la barra delle schede durante il blocco (evitando sovrapposizioni Win32 HWND) e blocca le scorciatoie globali fino allo sblocco.
+  - **Aggiunto** le icone vettoriali Fluent `Lock` e `LockOpen` in `IconManager.vb` e 31 stringhe UI localizzate (`app_lock_*`) in tutte e 5 le lingue supportate (`en`, `it`, `fr`, `es`, `de`).
+  - **Aggiunto** test di regressione (`TestAppLockPolicy`, 2496 asserzioni di regressione superate).
+
 ## [1.7.2-beta] - 2026-12-29
 
 ### Pre-release / Beta — Modalità Privacy / Anti-Sbircio (Blur Shield)

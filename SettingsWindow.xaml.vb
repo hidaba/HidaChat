@@ -16,8 +16,12 @@ Public Class SettingsWindow
     Private ReadOnly _accountManager As AccountManager
     Private _isInitializing As Boolean = True
     Private _isUpdatingSidebar As Boolean = False
+    Private _isUpdatingAppLockUi As Boolean = False
     Private _activeNavTab As String = "General"
     Private ReadOnly _initialNavTab As String = "General"
+
+    ''' <summary>Set to True when the user clicks "Lock Now" inside Settings so MainWindow locks immediately on close.</summary>
+    Public Property RequestLockAfterClose As Boolean = False
 
     ''' <summary>
     ''' Parameterless constructor preserved for Visual Studio XAML Designer compatibility.
@@ -124,6 +128,23 @@ Public Class SettingsWindow
             If ComboDndMode.SelectedItem Is Nothing AndAlso ComboDndMode.Items.Count > 0 Then
                 ComboDndMode.SelectedIndex = 0
             End If
+
+            ' 4d2. Set Application Lock (PIN / Master Password) state (TASK-0048 — disabled by default)
+            _isUpdatingAppLockUi = True
+            ChkEnableAppLock.IsChecked = _settingsController.IsAppLockConfigured
+            ChkAppLockOnStartup.IsChecked = _settingsController.AppLockOnStartup
+            Dim currentLockIdle = _settingsController.AppLockIdleMinutes.ToString()
+            For Each item As ComboBoxItem In ComboAppLockIdleTimeout.Items
+                If item.Tag IsNot Nothing AndAlso item.Tag.ToString() = currentLockIdle Then
+                    ComboAppLockIdleTimeout.SelectedItem = item
+                    Exit For
+                End If
+            Next
+            If ComboAppLockIdleTimeout.SelectedItem Is Nothing AndAlso ComboAppLockIdleTimeout.Items.Count > 2 Then
+                ComboAppLockIdleTimeout.SelectedIndex = 2
+            End If
+            _isUpdatingAppLockUi = False
+            UpdateAppLockUIState()
 
             ' 4e. Set MaxAccounts selected value
             Dim currentMax = _settingsController.MaxAccounts.ToString()
@@ -1278,6 +1299,188 @@ Public Class SettingsWindow
         End If
     End Sub
 
+    ' --- Application Lock (PIN / Master Password) handlers (TASK-0048) ---
+
+    Private Function GetSelectedAppLockIdleMinutes() As Integer
+        Dim item = TryCast(ComboAppLockIdleTimeout?.SelectedItem, ComboBoxItem)
+        Dim parsed As Integer = AppLockPolicy.DefaultIdleTimeoutMinutes
+        If item?.Tag IsNot Nothing AndAlso Integer.TryParse(item.Tag.ToString(), parsed) Then
+            Return AppLockPolicy.NormalizeIdleTimeoutMinutes(parsed)
+        End If
+        Return AppLockPolicy.DefaultIdleTimeoutMinutes
+    End Function
+
+    Private Sub SetAppLockFeedback(message As String, isError As Boolean)
+        If TxtAppLockFeedback Is Nothing Then Return
+        If String.IsNullOrWhiteSpace(message) Then
+            TxtAppLockFeedback.Text = String.Empty
+            TxtAppLockFeedback.Visibility = Visibility.Collapsed
+            Return
+        End If
+        Dim palette = ThemeManager.Instance.CurrentPalette
+        TxtAppLockFeedback.Foreground = BrushCache.GetBrush(If(isError, palette.ErrorColor, palette.Success))
+        TxtAppLockFeedback.Text = message
+        TxtAppLockFeedback.Visibility = Visibility.Visible
+    End Sub
+
+    Private Sub UpdateAppLockUIState()
+        If _settingsController Is Nothing Then Return
+        Dim loc = _settingsController.Localizations
+        Dim isConfigured = _settingsController.IsAppLockConfigured
+        Dim isChecked = ChkEnableAppLock IsNot Nothing AndAlso ChkEnableAppLock.IsChecked.GetValueOrDefault(False)
+
+        If PanelAppLockConfig IsNot Nothing Then
+            PanelAppLockConfig.Visibility = If(isChecked OrElse isConfigured, Visibility.Visible, Visibility.Collapsed)
+        End If
+        If RowAppLockCurrentPin IsNot Nothing Then
+            RowAppLockCurrentPin.Visibility = If(isConfigured, Visibility.Visible, Visibility.Collapsed)
+        End If
+        If BtnLockNowSettings IsNot Nothing Then
+            BtnLockNowSettings.Visibility = If(isConfigured, Visibility.Visible, Visibility.Collapsed)
+        End If
+        If BadgeAppLockStatus IsNot Nothing Then
+            If isConfigured Then
+                BadgeAppLockStatus.Text = If(loc IsNot Nothing, loc.Get("app_lock_status_active"), "Active")
+                BadgeAppLockStatus.Severity = SemanticSeverity.Success
+            ElseIf isChecked Then
+                BadgeAppLockStatus.Text = If(loc IsNot Nothing, loc.Get("app_lock_status_pin_required"), "PIN required")
+                BadgeAppLockStatus.Severity = SemanticSeverity.Warning
+            Else
+                BadgeAppLockStatus.Text = If(loc IsNot Nothing, loc.Get("app_lock_status_disabled"), "Disabled")
+                BadgeAppLockStatus.Severity = SemanticSeverity.Neutral
+            End If
+        End If
+        If BtnSaveAppLockPin IsNot Nothing AndAlso loc IsNot Nothing Then
+            BtnSaveAppLockPin.Content = If(isConfigured, loc.Get("app_lock_update_pin_btn"), loc.Get("app_lock_save_pin_btn"))
+        End If
+    End Sub
+
+    Private Async Sub ChkEnableAppLock_Changed(sender As Object, e As RoutedEventArgs)
+        If _isInitializing OrElse _isUpdatingAppLockUi OrElse _settingsController Is Nothing Then Return
+        Dim loc = _settingsController.Localizations
+        Dim wantsEnabled = ChkEnableAppLock.IsChecked.GetValueOrDefault(False)
+
+        If wantsEnabled Then
+            SetAppLockFeedback(String.Empty, isError:=False)
+            UpdateAppLockUIState()
+            If Not _settingsController.HasAppLockPin Then
+                PwdAppLockNew?.Focus()
+            End If
+            Return
+        End If
+
+        ' Disabling an active App Lock requires verifying the current PIN/password first
+        If _settingsController.IsAppLockConfigured Then
+            Dim currentPin = If(PwdAppLockCurrent?.Password, String.Empty)
+            If String.IsNullOrEmpty(currentPin) Then
+                _isUpdatingAppLockUi = True
+                ChkEnableAppLock.IsChecked = True
+                _isUpdatingAppLockUi = False
+                SetAppLockFeedback(If(loc IsNot Nothing, loc.Get("app_lock_enter_current_to_disable"), "Enter your current PIN / password to disable App Lock."), isError:=True)
+                PwdAppLockCurrent?.Focus()
+                UpdateAppLockUIState()
+                Return
+            End If
+
+            If Not AppLockPolicy.VerifySecret(currentPin, _settingsController.AppLockHash) Then
+                _isUpdatingAppLockUi = True
+                ChkEnableAppLock.IsChecked = True
+                _isUpdatingAppLockUi = False
+                SetAppLockFeedback(If(loc IsNot Nothing, loc.Get("app_lock_wrong_current_pin"), "Current PIN / password is incorrect."), isError:=True)
+                PwdAppLockCurrent?.Clear()
+                PwdAppLockCurrent?.Focus()
+                UpdateAppLockUIState()
+                Return
+            End If
+
+            Await _settingsController.ClearAppLockAsync()
+            PwdAppLockCurrent?.Clear()
+            PwdAppLockNew?.Clear()
+            PwdAppLockConfirm?.Clear()
+            SetAppLockFeedback(String.Empty, isError:=False)
+            UpdateAppLockUIState()
+            If SettingsToast IsNot Nothing Then
+                SettingsToast.Show(If(loc IsNot Nothing, loc.Get("app_lock_disabled_toast"), "Application Lock disabled."), SemanticSeverity.Success, durationMs:=2500)
+            End If
+        Else
+            ' User unchecked before setting any PIN
+            PwdAppLockNew?.Clear()
+            PwdAppLockConfirm?.Clear()
+            SetAppLockFeedback(String.Empty, isError:=False)
+            UpdateAppLockUIState()
+        End If
+    End Sub
+
+    Private Async Sub ChkAppLockOnStartup_Changed(sender As Object, e As RoutedEventArgs)
+        If _isInitializing OrElse _isUpdatingAppLockUi OrElse _settingsController Is Nothing Then Return
+        Dim lockOnStartup = ChkAppLockOnStartup.IsChecked.GetValueOrDefault(True)
+        Dim idleMinutes = GetSelectedAppLockIdleMinutes()
+        Await _settingsController.SaveAppLockSettingsAsync(_settingsController.AppLockEnabled, lockOnStartup, idleMinutes)
+    End Sub
+
+    Private Async Sub ComboAppLockIdleTimeout_SelectionChanged(sender As Object, e As SelectionChangedEventArgs)
+        If _isInitializing OrElse _isUpdatingAppLockUi OrElse _settingsController Is Nothing Then Return
+        Dim lockOnStartup = ChkAppLockOnStartup.IsChecked.GetValueOrDefault(True)
+        Dim idleMinutes = GetSelectedAppLockIdleMinutes()
+        Await _settingsController.SaveAppLockSettingsAsync(_settingsController.AppLockEnabled, lockOnStartup, idleMinutes)
+    End Sub
+
+    Private Async Sub BtnSaveAppLockPin_Click(sender As Object, e As RoutedEventArgs)
+        If _settingsController Is Nothing Then Return
+        Dim loc = _settingsController.Localizations
+
+        If _settingsController.IsAppLockConfigured Then
+            Dim currentPin = If(PwdAppLockCurrent?.Password, String.Empty)
+            If Not AppLockPolicy.VerifySecret(currentPin, _settingsController.AppLockHash) Then
+                SetAppLockFeedback(If(loc IsNot Nothing, loc.Get("app_lock_wrong_current_pin"), "Current PIN / password is incorrect."), isError:=True)
+                PwdAppLockCurrent?.Clear()
+                PwdAppLockCurrent?.Focus()
+                Return
+            End If
+        End If
+
+        Dim newPin = If(PwdAppLockNew?.Password, String.Empty)
+        Dim confirmPin = If(PwdAppLockConfirm?.Password, String.Empty)
+
+        If Not AppLockPolicy.IsValidSecret(newPin) Then
+            SetAppLockFeedback(If(loc IsNot Nothing, loc.Get("app_lock_pin_too_short"), "PIN / password must be at least 4 characters."), isError:=True)
+            PwdAppLockNew?.Focus()
+            Return
+        End If
+
+        If Not String.Equals(newPin, confirmPin, StringComparison.Ordinal) Then
+            SetAppLockFeedback(If(loc IsNot Nothing, loc.Get("app_lock_pin_mismatch"), "PIN / password confirmation does not match."), isError:=True)
+            PwdAppLockConfirm?.Clear()
+            PwdAppLockConfirm?.Focus()
+            Return
+        End If
+
+        Dim hash = AppLockPolicy.HashSecret(newPin)
+        Dim lockOnStartup = ChkAppLockOnStartup.IsChecked.GetValueOrDefault(True)
+        Dim idleMinutes = GetSelectedAppLockIdleMinutes()
+        Await _settingsController.SaveAppLockSettingsAsync(enabled:=True, lockOnStartup:=lockOnStartup, idleMinutes:=idleMinutes, newHash:=hash)
+
+        PwdAppLockCurrent?.Clear()
+        PwdAppLockNew?.Clear()
+        PwdAppLockConfirm?.Clear()
+
+        _isUpdatingAppLockUi = True
+        ChkEnableAppLock.IsChecked = True
+        _isUpdatingAppLockUi = False
+
+        SetAppLockFeedback(If(loc IsNot Nothing, loc.Get("app_lock_pin_saved"), "PIN / password saved. Application Lock is now active."), isError:=False)
+        UpdateAppLockUIState()
+        If SettingsToast IsNot Nothing Then
+            SettingsToast.Show(If(loc IsNot Nothing, loc.Get("app_lock_pin_saved"), "PIN / password saved. Application Lock is now active."), SemanticSeverity.Success, durationMs:=2800)
+        End If
+    End Sub
+
+    Private Sub BtnLockNowSettings_Click(sender As Object, e As RoutedEventArgs)
+        If _settingsController Is Nothing OrElse Not _settingsController.IsAppLockConfigured Then Return
+        RequestLockAfterClose = True
+        Me.Close()
+    End Sub
+
     ''' <summary>
     ''' Applies all localized strings across cards, labels, sidebar navigation, and buttons.
     ''' </summary>
@@ -1337,6 +1540,22 @@ Public Class SettingsWindow
         CbiDnd8h.Content = loc.Get("dnd_8h")
         CbiDndIndefinite.Content = loc.Get("dnd_indefinite")
         UpdateDndSettingsText()
+
+        If CardAppLock IsNot Nothing Then CardAppLock.Header = loc.Get("app_lock_section")
+        If ChkEnableAppLock IsNot Nothing Then ChkEnableAppLock.Content = loc.Get("app_lock_enable")
+        If TxtAppLockHint IsNot Nothing Then TxtAppLockHint.Text = loc.Get("app_lock_hint")
+        If ChkAppLockOnStartup IsNot Nothing Then ChkAppLockOnStartup.Content = loc.Get("app_lock_on_startup")
+        If LabelAppLockIdleTimeout IsNot Nothing Then LabelAppLockIdleTimeout.Text = loc.Get("app_lock_idle_timeout")
+        If CbiAppLockIdleNever IsNot Nothing Then CbiAppLockIdleNever.Content = loc.Get("app_lock_idle_never")
+        If CbiAppLockIdle5m IsNot Nothing Then CbiAppLockIdle5m.Content = loc.Get("app_lock_idle_5m")
+        If CbiAppLockIdle15m IsNot Nothing Then CbiAppLockIdle15m.Content = loc.Get("app_lock_idle_15m")
+        If CbiAppLockIdle30m IsNot Nothing Then CbiAppLockIdle30m.Content = loc.Get("app_lock_idle_30m")
+        If CbiAppLockIdle60m IsNot Nothing Then CbiAppLockIdle60m.Content = loc.Get("app_lock_idle_60m")
+        If LabelAppLockCurrentPin IsNot Nothing Then LabelAppLockCurrentPin.Text = loc.Get("app_lock_current_pin")
+        If LabelAppLockNewPin IsNot Nothing Then LabelAppLockNewPin.Text = loc.Get("app_lock_new_pin")
+        If LabelAppLockConfirmPin IsNot Nothing Then LabelAppLockConfirmPin.Text = loc.Get("app_lock_confirm_pin")
+        If BtnLockNowSettings IsNot Nothing Then BtnLockNowSettings.Content = loc.Get("app_lock_lock_now_btn")
+        UpdateAppLockUIState()
 
         SectionAccounts.Text = loc.Get("manage_accounts")
         If LabelMaxAccounts IsNot Nothing Then

@@ -3,6 +3,19 @@
 [![Italiano](https://img.shields.io/badge/Lingua-Italiano-green.svg)](DONE.it.md)
 [![English](https://img.shields.io/badge/Language-English-blue.svg)](DONE.md)
 
+## 2026-12-30
+
+- [x] **TASK-0048** [Media] Blocco dell'Applicazione con PIN / Master Password (App Lock)
+  - Risultato:
+    - Creato `AppLockPolicy.vb` con hashing portabile PBKDF2-HMAC-SHA256 (`100.000` iterazioni, salt casuale a 16 byte), verifica in tempo costante (`CryptographicOperations.FixedTimeEquals`), validazione della lunghezza del segreto, regole di blocco all'avvio/inattività/manuale e backoff progressivo anti brute-force.
+    - Aggiunte le icone vettoriali `IconKey.Lock` e `IconKey.LockOpen` in `UI/Icons/IconManager.vb`.
+    - Aggiunte le proprietà persistenti di App Lock (`AppLockEnabled = False` di default, `AppLockOnStartup`, `AppLockIdleMinutes`, `AppLockHash`) e i metodi di salvataggio/rimozione in `SettingsController.vb`.
+    - Aggiunta la scheda di configurazione **Sicurezza e Blocco App** (`CardAppLock`, disabilitata di default) in `SettingsWindow.xaml(.vb)` con opzione di blocco all'avvio, selettore timeout di inattività (`Mai`, `5`, `15`, `30`, `60` minuti), impostazione/aggiornamento PIN/password, verifica del PIN attuale prima della disattivazione e pulsante di blocco immediato.
+    - Aggiunti l'overlay modale WPF `AppLockOverlay` (che nasconde e disabilita `WebViewsGrid` e barra schede evitando qualsiasi sovrapposizione Win32 WebView2), il pulsante rapido `BtnAppLock` nella barra del titolo (visibile solo quando attivo), la scorciatoia `Ctrl+L`, il blocco all'avvio e il timer di inattività Win32 `GetLastInputInfo` in `MainWindow.xaml(.vb)`.
+    - Aggiunte 31 stringhe UI localizzate (`app_lock_*`) in tutte e 5 le lingue supportate (`en`, `it`, `fr`, `es`, `de`) in `Localization.vb`.
+    - Aggiunti i test di regressione `TestAppLockPolicy` in `Tests/SessionTests.vb` (con inclusione di `AppLockPolicy.vb` in `Tests/HidaChat.SessionTests.vbproj`).
+  - Verifica: Superati `dotnet build -c Release --nologo WhatsAppVB\HidaChat.vbproj` (0 avvisi, 0 errori) e `dotnet run -c Release --project WhatsAppVB\Tests\HidaChat.SessionTests.vbproj` (2496 asserzioni di regressione superate).
+
 ## 2026-12-29
 
 - [x] **TASK-0046** [Alta] Modalità Privacy / Anti-Sbircio (Blur Mode / Screen Share Shield)

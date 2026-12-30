@@ -3,6 +3,19 @@
 [![English](https://img.shields.io/badge/Language-English-blue.svg)](DONE.md)
 [![Italiano](https://img.shields.io/badge/Lingua-Italiano-green.svg)](DONE.it.md)
 
+## 2026-12-30
+
+- [x] **TASK-0048** [Medium] Application Lock with PIN / Master Password (App Lock)
+  - Result:
+    - Created `AppLockPolicy.vb` providing portable PBKDF2-HMAC-SHA256 hashing (`100,000` iterations, random 16-byte salt), constant-time verification (`CryptographicOperations.FixedTimeEquals`), secret length validation, startup/idle/manual lock rules, and brute-force cooldown backoff.
+    - Added `IconKey.Lock` and `IconKey.LockOpen` vector icons in `UI/Icons/IconManager.vb`.
+    - Added persisted App Lock properties (`AppLockEnabled = False` by default, `AppLockOnStartup`, `AppLockIdleMinutes`, `AppLockHash`) and save/clear methods in `SettingsController.vb`.
+    - Added the **Security & App Lock** configuration card (`CardAppLock`, disabled by default) in `SettingsWindow.xaml(.vb)` with startup toggle, inactivity timeout selector (`Never`, `5`, `15`, `30`, `60` minutes), PIN/password setup and update, current PIN verification before disabling, and an immediate Lock Now button.
+    - Added the WPF modal `AppLockOverlay` (hiding and disabling `WebViewsGrid` and account tabs to prevent Win32 WebView2 airspace bleed-through), conditional title bar quick-lock button (`BtnAppLock`), `Ctrl+L` instant lock shortcut, startup lock check, and Win32 `GetLastInputInfo` inactivity auto-lock timer in `MainWindow.xaml(.vb)`.
+    - Added 31 localized UI strings (`app_lock_*`) across all 5 supported languages (`en`, `it`, `fr`, `es`, `de`) in `Localization.vb`.
+    - Added `TestAppLockPolicy` regression tests in `Tests/SessionTests.vb` (included `AppLockPolicy.vb` in `Tests/HidaChat.SessionTests.vbproj`).
+  - Verification: Passed `dotnet build -c Release --nologo WhatsAppVB\HidaChat.vbproj` (0 warnings, 0 errors) and `dotnet run -c Release --project WhatsAppVB\Tests\HidaChat.SessionTests.vbproj` (2496 passing regression assertions).
+
 ## 2026-12-29
 
 - [x] **TASK-0046** [High] Privacy Mode / Anti-Snooping (Blur Mode / Screen Share Shield)

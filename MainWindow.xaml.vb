@@ -19,6 +19,11 @@ Public Class MainWindow
     Private _allowExit As Boolean = False
     Private _dndTimer As System.Windows.Threading.DispatcherTimer
     Private _hibernationTimer As System.Windows.Threading.DispatcherTimer
+    Private _appLockIdleTimer As System.Windows.Threading.DispatcherTimer
+    Private _isAppLocked As Boolean = False
+    Private _lastUnlockUtc As DateTime = DateTime.UtcNow
+    Private _failedUnlockAttempts As Integer = 0
+    Private _unlockCooldownUntilUtc As DateTime = DateTime.MinValue
     Private ReadOnly _recreationTasks As New Dictionary(Of String, Task)(StringComparer.OrdinalIgnoreCase)
 
     Public Sub New()
@@ -63,6 +68,31 @@ Public Class MainWindow
         Public Right As Integer
         Public Bottom As Integer
     End Structure
+
+    <StructLayout(LayoutKind.Sequential)>
+    Private Structure LASTINPUTINFO
+        Public cbSize As UInteger
+        Public dwTime As UInteger
+    End Structure
+
+    <DllImport("user32.dll")>
+    Private Shared Function GetLastInputInfo(ByRef plii As LASTINPUTINFO) As Boolean
+    End Function
+
+    ''' <summary>Returns the elapsed system user inactivity duration via Win32 GetLastInputInfo.</summary>
+    Private Shared Function GetSystemIdleDuration() As TimeSpan
+        Try
+            Dim lii As New LASTINPUTINFO With {
+                .cbSize = CUInt(Marshal.SizeOf(GetType(LASTINPUTINFO)))
+            }
+            If GetLastInputInfo(lii) Then
+                Dim elapsedMs As UInteger = CUInt(Environment.TickCount) - lii.dwTime
+                Return TimeSpan.FromMilliseconds(elapsedMs)
+            End If
+        Catch
+        End Try
+        Return TimeSpan.Zero
+    End Function
 
     Private Const WM_GETMINMAXINFO As Integer = &H24
     Private Const WM_QUERYENDSESSION As Integer = &H11
@@ -202,6 +232,12 @@ Public Class MainWindow
             
             ' 4. Applica il tema WPF (Scuro/Chiaro) in base alle impostazioni caricate
             Await ApplyWpfThemeAsync()
+
+            ' 4b. Apply startup Application Lock before rendering WebView2 tabs if enabled (TASK-0048)
+            UpdateAppLockTitleBarState()
+            If AppLockPolicy.ShouldLockOnStartup(_settingsController.AppLockEnabled, _settingsController.AppLockOnStartup, _settingsController.AppLockHash) Then
+                LockApplication()
+            End If
             
             ' 5. Configura l'icona nell'area di notifica (System Tray)
             ConfigureSystemTray()
@@ -239,6 +275,13 @@ Public Class MainWindow
             }
             AddHandler _hibernationTimer.Tick, AddressOf CheckTabHibernationTick
             _hibernationTimer.Start()
+
+            ' 13. Configure inactivity timer for automatic Application Lock (TASK-0048)
+            _appLockIdleTimer = New System.Windows.Threading.DispatcherTimer With {
+                .Interval = TimeSpan.FromSeconds(5)
+            }
+            AddHandler _appLockIdleTimer.Tick, AddressOf CheckAppLockIdleTick
+            _appLockIdleTimer.Start()
 
             ' Profiles are copied only after confirmed browser exit; no periodic live sync.
 
@@ -1279,6 +1322,7 @@ Public Class MainWindow
 
     Private Async Function OpenSettingsWindowAsync(initialTab As String) As Task
         Try
+            If _isAppLocked Then Return
             If _accountManager.IsDialogOpen Then Return
             _accountManager.IsDialogOpen = True
             Dim settingsWin As New SettingsWindow(_settingsController, _accountManager, initialTab)
@@ -1287,11 +1331,16 @@ Public Class MainWindow
             _accountManager.IsDialogOpen = False
 
             Await ApplyWpfThemeAsync()
+            UpdateAppLockTitleBarState()
 
             ' Reload and synchronize reverse-proxy tabs with updated network/Tailscale settings
             For Each acc In _accountManager.Accounts.Where(Function(a) a.PlatformDefinition.RequiresLocalProxy)
                 Await acc.ReloadAsync(True)
             Next
+
+            If settingsWin.RequestLockAfterClose AndAlso _settingsController.IsAppLockConfigured Then
+                LockApplication()
+            End If
         Catch ex As Exception
             _accountManager.IsDialogOpen = False
             MessageBox.Show(
@@ -1633,11 +1682,20 @@ Public Class MainWindow
                 For Each acc In _accountManager.Accounts
                     Await acc.ApplyPrivacyModeAsync(_settingsController.PrivacyModeEnabled)
                 Next
+            ElseIf e.PropertyName = NameOf(SettingsController.AppLockEnabled) OrElse
+                   e.PropertyName = NameOf(SettingsController.AppLockHash) OrElse
+                   e.PropertyName = NameOf(SettingsController.IsAppLockConfigured) Then
+                UpdateAppLockTitleBarState()
+                If Not _settingsController.IsAppLockConfigured AndAlso _isAppLocked Then
+                    UnlockApplication()
+                End If
             ElseIf e.PropertyName = NameOf(SettingsController.Language) Then
                 UpdateOnlineIndicator()
                 UpdateMuteActiveTabState()
                 UpdateDndState()
                 UpdatePrivacyModeState()
+                UpdateAppLockTitleBarState()
+                LocalizeAppLockOverlay()
                 UpdateAddAccountButtonState()
             ElseIf e.PropertyName = NameOf(SettingsController.IsDndEnabled) OrElse e.PropertyName = NameOf(SettingsController.DndUntil) OrElse e.PropertyName = NameOf(SettingsController.DndDurationMode) OrElse e.PropertyName = NameOf(SettingsController.IsDndActive) Then
                 UpdateDndState()
@@ -1757,6 +1815,7 @@ Public Class MainWindow
         UpdateMuteActiveTabState()
         UpdateDndState()
         UpdatePrivacyModeState()
+        UpdateAppLockTitleBarState()
     End Function
 
     ''' <summary>
@@ -1807,6 +1866,185 @@ Public Class MainWindow
 
     Private Async Sub BtnPrivacyMode_Click(sender As Object, e As RoutedEventArgs)
         Await TogglePrivacyModeAsync()
+    End Sub
+
+    ' --- Application Lock with PIN / Master Password (TASK-0048) ---
+
+    Private Sub BtnAppLock_Click(sender As Object, e As RoutedEventArgs)
+        LockApplication()
+    End Sub
+
+    Private Sub BtnUnlockApp_Click(sender As Object, e As RoutedEventArgs)
+        TryUnlockApplication()
+    End Sub
+
+    Private Sub PwdUnlockPin_KeyDown(sender As Object, e As KeyEventArgs)
+        If e.Key = Key.Enter Then
+            e.Handled = True
+            TryUnlockApplication()
+        End If
+    End Sub
+
+    Private Sub CheckAppLockIdleTick(sender As Object, e As EventArgs)
+        If _isAppLocked OrElse _settingsController Is Nothing Then Return
+        If Not _settingsController.IsAppLockConfigured Then Return
+        If _settingsController.AppLockIdleMinutes <= 0 Then Return
+
+        Dim systemIdle = GetSystemIdleDuration()
+        Dim sinceUnlock = DateTime.UtcNow - _lastUnlockUtc
+        Dim effectiveIdle = If(sinceUnlock < systemIdle, sinceUnlock, systemIdle)
+
+        If AppLockPolicy.ShouldLockForIdle(_settingsController.AppLockEnabled, _settingsController.AppLockIdleMinutes, _settingsController.AppLockHash, effectiveIdle) Then
+            LockApplication()
+        End If
+    End Sub
+
+    Private Sub UpdateAppLockTitleBarState()
+        If BtnAppLock Is Nothing Then Return
+        Dim isConfigured = _settingsController IsNot Nothing AndAlso _settingsController.IsAppLockConfigured
+        BtnAppLock.Visibility = If(isConfigured, Visibility.Visible, Visibility.Collapsed)
+        Dim loc = _settingsController?.Localizations
+        BtnAppLock.ToolTip = If(loc IsNot Nothing, loc.Get("app_lock_tooltip"), "Lock Application (Ctrl+L)")
+        If AppLockIcon IsNot Nothing Then
+            Dim palette = ThemeManager.Instance.CurrentPalette
+            AppLockIcon.Fill = BrushCache.GetBrush(palette.TextSecondary)
+        End If
+    End Sub
+
+    Private Sub LocalizeAppLockOverlay()
+        Dim loc = _settingsController?.Localizations
+        If loc Is Nothing Then Return
+        If TxtAppLockOverlayTitle IsNot Nothing Then TxtAppLockOverlayTitle.Text = loc.Get("app_lock_overlay_title")
+        If TxtAppLockOverlaySubtitle IsNot Nothing Then TxtAppLockOverlaySubtitle.Text = loc.Get("app_lock_overlay_subtitle")
+        If BtnUnlockApp IsNot Nothing Then BtnUnlockApp.Content = loc.Get("app_lock_unlock_btn")
+    End Sub
+
+    Private Sub SetTitleBarActionsEnabled(enabled As Boolean)
+        If BtnBulkSender IsNot Nothing Then BtnBulkSender.IsEnabled = enabled
+        If BtnPrivacyMode IsNot Nothing Then BtnPrivacyMode.IsEnabled = enabled
+        If BtnAppLock IsNot Nothing Then BtnAppLock.IsEnabled = enabled
+        If BtnDnd IsNot Nothing Then BtnDnd.IsEnabled = enabled
+        If BtnMuteActiveTab IsNot Nothing Then BtnMuteActiveTab.IsEnabled = enabled
+        If BtnCopyLink IsNot Nothing Then BtnCopyLink.IsEnabled = enabled
+        If BtnReloadActiveTab IsNot Nothing Then BtnReloadActiveTab.IsEnabled = enabled
+        If BtnAbout IsNot Nothing Then BtnAbout.IsEnabled = enabled
+        If BtnSettings IsNot Nothing Then BtnSettings.IsEnabled = enabled
+    End Sub
+
+    ''' <summary>
+    ''' Activates the modal Application Lock overlay, hiding and disabling WebView2 instances
+    ''' (preventing Win32 HWND airspace bleed-through) until the correct PIN or password is entered.
+    ''' </summary>
+    Public Sub LockApplication()
+        If _settingsController Is Nothing OrElse Not AppLockPolicy.CanTriggerManualLock(_settingsController.AppLockEnabled, _settingsController.AppLockHash) Then Return
+        If _isAppLocked Then Return
+
+        _isAppLocked = True
+        LocalizeAppLockOverlay()
+
+        If WebViewsGrid IsNot Nothing Then
+            WebViewsGrid.IsEnabled = False
+            WebViewsGrid.Visibility = Visibility.Collapsed
+        End If
+        If AccountsBarBorder IsNot Nothing Then
+            AccountsBarBorder.IsEnabled = False
+            AccountsBarBorder.Visibility = Visibility.Collapsed
+        End If
+        If OnlineIndicatorBorder IsNot Nothing Then
+            OnlineIndicatorBorder.Visibility = Visibility.Collapsed
+        End If
+        SetTitleBarActionsEnabled(False)
+
+        If TxtAppLockOverlayError IsNot Nothing Then
+            TxtAppLockOverlayError.Text = String.Empty
+            TxtAppLockOverlayError.Visibility = Visibility.Collapsed
+        End If
+        If PwdUnlockPin IsNot Nothing Then
+            PwdUnlockPin.Clear()
+        End If
+        If AppLockOverlay IsNot Nothing Then
+            AppLockOverlay.Visibility = Visibility.Visible
+        End If
+
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, Sub()
+            Try
+                PwdUnlockPin?.Focus()
+            Catch
+            End Try
+        End Sub)
+    End Sub
+
+    Private Sub TryUnlockApplication()
+        If Not _isAppLocked OrElse _settingsController Is Nothing Then Return
+        Dim loc = _settingsController.Localizations
+
+        Dim nowUtc = DateTime.UtcNow
+        If nowUtc < _unlockCooldownUntilUtc Then
+            Dim remaining = CInt(Math.Ceiling((_unlockCooldownUntilUtc - nowUtc).TotalSeconds))
+            ShowAppLockOverlayError(If(loc IsNot Nothing,
+                loc.Get("app_lock_cooldown_msg", New Dictionary(Of String, String) From {{"seconds", remaining.ToString()}}),
+                $"Too many failed attempts. Try again in {remaining}s."))
+            Return
+        End If
+
+        Dim candidate = If(PwdUnlockPin?.Password, String.Empty)
+        If AppLockPolicy.VerifySecret(candidate, _settingsController.AppLockHash) Then
+            UnlockApplication()
+            Return
+        End If
+
+        _failedUnlockAttempts += 1
+        Dim cooldownSec = AppLockPolicy.GetCooldownSeconds(_failedUnlockAttempts)
+        If cooldownSec > 0 Then
+            _unlockCooldownUntilUtc = DateTime.UtcNow.AddSeconds(cooldownSec)
+            ShowAppLockOverlayError(If(loc IsNot Nothing,
+                loc.Get("app_lock_cooldown_msg", New Dictionary(Of String, String) From {{"seconds", cooldownSec.ToString()}}),
+                $"Too many failed attempts. Try again in {cooldownSec}s."))
+        Else
+            ShowAppLockOverlayError(If(loc IsNot Nothing,
+                loc.Get("app_lock_wrong_pin"),
+                "Incorrect PIN or master password."))
+        End If
+
+        PwdUnlockPin?.Clear()
+        PwdUnlockPin?.Focus()
+    End Sub
+
+    Private Sub ShowAppLockOverlayError(message As String)
+        If TxtAppLockOverlayError Is Nothing Then Return
+        TxtAppLockOverlayError.Text = message
+        TxtAppLockOverlayError.Visibility = If(String.IsNullOrWhiteSpace(message), Visibility.Collapsed, Visibility.Visible)
+    End Sub
+
+    Private Sub UnlockApplication()
+        _isAppLocked = False
+        _failedUnlockAttempts = 0
+        _unlockCooldownUntilUtc = DateTime.MinValue
+        _lastUnlockUtc = DateTime.UtcNow
+
+        If PwdUnlockPin IsNot Nothing Then PwdUnlockPin.Clear()
+        ShowAppLockOverlayError(String.Empty)
+        If AppLockOverlay IsNot Nothing Then AppLockOverlay.Visibility = Visibility.Collapsed
+
+        If AccountsBarBorder IsNot Nothing Then
+            AccountsBarBorder.Visibility = Visibility.Visible
+            AccountsBarBorder.IsEnabled = True
+        End If
+        If WebViewsGrid IsNot Nothing Then
+            WebViewsGrid.Visibility = Visibility.Visible
+            WebViewsGrid.IsEnabled = True
+        End If
+        SetTitleBarActionsEnabled(True)
+        UpdateOnlineIndicator()
+        UpdateAppLockTitleBarState()
+
+        Dim activeAcc = _accountManager?.CurrentAccount
+        If activeAcc?.WebView IsNot Nothing Then
+            Try
+                activeAcc.WebView.Focus()
+            Catch
+            End Try
+        End If
     End Sub
 
     Private Async Function TogglePrivacyModeAsync() As Task
@@ -1911,9 +2149,21 @@ Public Class MainWindow
     ''' Gestisce le scorciatoie da tastiera globali per la finestra (switch account, ricarica, impostazioni, invio massivo).
     ''' </summary>
     Private Async Sub MainWindow_PreviewKeyDown(sender As Object, e As KeyEventArgs)
+        ' Block all application shortcuts while the Application Lock overlay is active (TASK-0048)
+        If _isAppLocked Then Return
+
         Dim isCtrl = (Keyboard.Modifiers And ModifierKeys.Control) = ModifierKeys.Control
         Dim isShift = (Keyboard.Modifiers And ModifierKeys.Shift) = ModifierKeys.Shift
         Dim isAlt = (Keyboard.Modifiers And ModifierKeys.Alt) = ModifierKeys.Alt
+
+        ' 0. Instant Application Lock (Ctrl+L) (TASK-0048)
+        If isCtrl AndAlso Not isShift AndAlso Not isAlt AndAlso e.Key = Key.L Then
+            If _settingsController IsNot Nothing AndAlso AppLockPolicy.CanTriggerManualLock(_settingsController.AppLockEnabled, _settingsController.AppLockHash) Then
+                e.Handled = True
+                LockApplication()
+                Return
+            End If
+        End If
 
         ' 1. Switch rapido account numerico (Ctrl+1, Ctrl+2, Ctrl+3 e NumPad1..3)
         If isCtrl AndAlso Not isShift AndAlso Not isAlt Then

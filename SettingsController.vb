@@ -465,6 +465,82 @@ Public Class SettingsController
         End Set
     End Property
 
+    ' --- Application Lock with PIN / Master Password (TASK-0048) ---
+    Private _appLockEnabled As Boolean = False
+    ''' <summary>Indicates whether Application Lock (PIN / Master Password) is enabled (disabled by default).</summary>
+    Public Property AppLockEnabled As Boolean
+        Get
+            Return _appLockEnabled
+        End Get
+        Set(value As Boolean)
+            If _appLockEnabled <> value Then
+                _appLockEnabled = value
+                NotifyPropertyChanged()
+                NotifyPropertyChanged(NameOf(IsAppLockConfigured))
+            End If
+        End Set
+    End Property
+
+    Private _appLockOnStartup As Boolean = True
+    ''' <summary>Indicates whether HidaChat should lock immediately on startup when App Lock is enabled.</summary>
+    Public Property AppLockOnStartup As Boolean
+        Get
+            Return _appLockOnStartup
+        End Get
+        Set(value As Boolean)
+            If _appLockOnStartup <> value Then
+                _appLockOnStartup = value
+                NotifyPropertyChanged()
+            End If
+        End Set
+    End Property
+
+    Private _appLockIdleMinutes As Integer = AppLockPolicy.DefaultIdleTimeoutMinutes
+    ''' <summary>Minutes of user inactivity before automatic lock (0 = never; default: 15 minutes).</summary>
+    Public Property AppLockIdleMinutes As Integer
+        Get
+            Return _appLockIdleMinutes
+        End Get
+        Set(value As Integer)
+            Dim normalized = AppLockPolicy.NormalizeIdleTimeoutMinutes(value)
+            If _appLockIdleMinutes <> normalized Then
+                _appLockIdleMinutes = normalized
+                NotifyPropertyChanged()
+            End If
+        End Set
+    End Property
+
+    Private _appLockHash As String = ""
+    ''' <summary>Salted PBKDF2-SHA256 hash of the configured PIN or master password stored in settings.json.</summary>
+    Public Property AppLockHash As String
+        Get
+            Return _appLockHash
+        End Get
+        Set(value As String)
+            Dim normalized = If(value, String.Empty).Trim()
+            If _appLockHash <> normalized Then
+                _appLockHash = normalized
+                NotifyPropertyChanged()
+                NotifyPropertyChanged(NameOf(HasAppLockPin))
+                NotifyPropertyChanged(NameOf(IsAppLockConfigured))
+            End If
+        End Set
+    End Property
+
+    ''' <summary>Indicates whether a valid PIN / master password hash is currently stored.</summary>
+    Public ReadOnly Property HasAppLockPin As Boolean
+        Get
+            Return AppLockPolicy.IsValidHashFormat(_appLockHash)
+        End Get
+    End Property
+
+    ''' <summary>Indicates whether App Lock is both enabled and backed by a valid stored hash.</summary>
+    Public ReadOnly Property IsAppLockConfigured As Boolean
+        Get
+            Return AppLockPolicy.IsConfigured(_appLockEnabled, _appLockHash)
+        End Get
+    End Property
+
     ' --- Correttore Ortografico (TODO #44) ---
     Private _enableSpellcheck As Boolean = True
     ''' <summary>Indica se abilitare il correttore ortografico nativo WebView2/Chromium.</summary>
@@ -1087,6 +1163,13 @@ Public Class SettingsController
         _showMessagePopup = GetBoolSetting(settings, "showMessagePopup", True)
         _enableCustomCss = GetBoolSetting(settings, "enableCustomCss", False)
         _privacyModeEnabled = GetBoolSetting(settings, "privacyModeEnabled", False)
+        _appLockEnabled = GetBoolSetting(settings, "appLockEnabled", False)
+        _appLockOnStartup = GetBoolSetting(settings, "appLockOnStartup", True)
+        _appLockIdleMinutes = AppLockPolicy.NormalizeIdleTimeoutMinutes(GetIntSetting(settings, "appLockIdleMinutes", AppLockPolicy.DefaultIdleTimeoutMinutes))
+        _appLockHash = GetStringSetting(settings, "appLockHash", "")
+        If _appLockEnabled AndAlso Not AppLockPolicy.IsValidHashFormat(_appLockHash) Then
+            _appLockEnabled = False
+        End If
         _enableSpellcheck = GetBoolSetting(settings, "enableSpellcheck", True)
         _suppressNetworkDriveWarning = GetBoolSetting(settings, "suppressNetworkDriveWarning", False)
         _enableNetworkProfileStaging = GetBoolSetting(settings, "enableNetworkProfileStaging", True)
@@ -1380,6 +1463,36 @@ Public Class SettingsController
         _cachedSettings("privacyModeEnabled") = _privacyModeEnabled
         _dirty = True
         Dim ignore = FlushAfterDebounceAsync()
+    End Function
+
+    ''' <summary>Persists Application Lock settings and optional updated PIN/password hash (TASK-0048).</summary>
+    Public Async Function SaveAppLockSettingsAsync(enabled As Boolean, lockOnStartup As Boolean, idleMinutes As Integer, Optional newHash As String = Nothing) As Task
+        If newHash IsNot Nothing Then
+            _appLockHash = newHash.Trim()
+        End If
+        _appLockOnStartup = lockOnStartup
+        _appLockIdleMinutes = AppLockPolicy.NormalizeIdleTimeoutMinutes(idleMinutes)
+        _appLockEnabled = enabled AndAlso AppLockPolicy.IsValidHashFormat(_appLockHash)
+
+        NotifyPropertyChanged(NameOf(AppLockHash))
+        NotifyPropertyChanged(NameOf(HasAppLockPin))
+        NotifyPropertyChanged(NameOf(AppLockOnStartup))
+        NotifyPropertyChanged(NameOf(AppLockIdleMinutes))
+        NotifyPropertyChanged(NameOf(AppLockEnabled))
+        NotifyPropertyChanged(NameOf(IsAppLockConfigured))
+
+        If _cachedSettings Is Nothing Then Await ReadSettingsAsync()
+        _cachedSettings("appLockEnabled") = _appLockEnabled
+        _cachedSettings("appLockOnStartup") = _appLockOnStartup
+        _cachedSettings("appLockIdleMinutes") = _appLockIdleMinutes
+        _cachedSettings("appLockHash") = _appLockHash
+        _dirty = True
+        Dim ignore = FlushAfterDebounceAsync()
+    End Function
+
+    ''' <summary>Disables Application Lock and removes the stored PIN/password hash (TASK-0048).</summary>
+    Public Async Function ClearAppLockAsync() As Task
+        Await SaveAppLockSettingsAsync(enabled:=False, lockOnStartup:=_appLockOnStartup, idleMinutes:=_appLockIdleMinutes, newHash:="")
     End Function
 
     ''' <summary>Salva e persiste le impostazioni di ibernazione delle schede inattive (TODO #50).</summary>

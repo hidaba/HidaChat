@@ -33,6 +33,7 @@
     <Compile Include="../TlsCertificatePolicy.vb" Link="TlsCertificatePolicy.vb" />
     <Compile Include="../TailscaleOfflinePolicy.vb" Link="TailscaleOfflinePolicy.vb" />
     <Compile Include="../PrivacyModePolicy.vb" Link="PrivacyModePolicy.vb" />
+    <Compile Include="../AppLockPolicy.vb" Link="AppLockPolicy.vb" />
     <Compile Include="../ConnectionTestPolicy.vb" Link="ConnectionTestPolicy.vb" />
     <Compile Include="../TsnetManager.vb" Link="TsnetManager.vb" />
     <Compile Include="../AppLogger.vb" Link="AppLogger.vb" />

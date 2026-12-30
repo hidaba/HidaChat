@@ -499,6 +499,7 @@ Module SessionTests
             TestLanguageComboBoxDisplay()
             TestTsnetNeedsLoginFastFailAndClassification()
             TestPrivacyModeBlurShield()
+            TestAppLockPolicy()
         Finally
             NetworkProfileSync.ReleaseSessionLock("unit")
             Directory.Delete(testRoot, recursive:=True)
@@ -5182,6 +5183,117 @@ Module SessionTests
             Check(src.Contains("Public Async Function ApplyPrivacyModeAsync", StringComparison.Ordinal) AndAlso
                   src.Contains("Await ApplyPrivacyModeAsync(settings.PrivacyModeEnabled)", StringComparison.Ordinal),
                   "AppAccounts applies Privacy Mode on navigation and live toggle (TASK-0046)")
+        End If
+    End Sub
+
+    Private Sub TestAppLockPolicy()
+        ' 1. Secret validation
+        Check(Not AppLockPolicy.IsValidSecret(Nothing), "AppLockPolicy rejects null secret (TASK-0048)")
+        Check(Not AppLockPolicy.IsValidSecret(""), "AppLockPolicy rejects empty secret (TASK-0048)")
+        Check(Not AppLockPolicy.IsValidSecret("   "), "AppLockPolicy rejects whitespace-only secret (TASK-0048)")
+        Check(Not AppLockPolicy.IsValidSecret("123"), "AppLockPolicy rejects PIN shorter than 4 chars (TASK-0048)")
+        Check(Not AppLockPolicy.IsValidSecret(New String("a"c, 129)), "AppLockPolicy rejects secret longer than 128 chars (TASK-0048)")
+        Check(AppLockPolicy.IsValidSecret("1234"), "AppLockPolicy accepts 4-digit PIN (TASK-0048)")
+        Check(AppLockPolicy.IsValidSecret("My$ecureMasterPass!"), "AppLockPolicy accepts master password (TASK-0048)")
+
+        ' 2. PBKDF2-SHA256 hashing & constant-time verification
+        Dim hash1 = AppLockPolicy.HashSecret("2468")
+        Dim hash2 = AppLockPolicy.HashSecret("2468")
+        Check(AppLockPolicy.IsValidHashFormat(hash1), "AppLockPolicy generates valid PBKDF2-SHA256 hash format (TASK-0048)")
+        Check(hash1.StartsWith("pbkdf2-sha256$100000$", StringComparison.Ordinal), "AppLockPolicy uses pbkdf2-sha256 with 100000 iterations (TASK-0048)")
+        Check(Not String.Equals(hash1, hash2, StringComparison.Ordinal), "AppLockPolicy uses unique random salt per hash (TASK-0048)")
+        Check(AppLockPolicy.VerifySecret("2468", hash1), "AppLockPolicy verifies matching PIN against hash1 (TASK-0048)")
+        Check(AppLockPolicy.VerifySecret("2468", hash2), "AppLockPolicy verifies matching PIN against hash2 (TASK-0048)")
+        Check(Not AppLockPolicy.VerifySecret("2469", hash1), "AppLockPolicy rejects wrong PIN (TASK-0048)")
+        Check(Not AppLockPolicy.VerifySecret("", hash1), "AppLockPolicy rejects empty candidate (TASK-0048)")
+        Check(Not AppLockPolicy.VerifySecret("2468", "invalid-hash"), "AppLockPolicy rejects malformed stored hash (TASK-0048)")
+        Check(Not AppLockPolicy.IsValidHashFormat("pbkdf2-sha256$10$AAAA$BBBB"), "AppLockPolicy rejects too-low iteration count and short hash (TASK-0048)")
+
+        ' 3. Default-disabled and trigger rules
+        Check(Not AppLockPolicy.IsConfigured(False, hash1), "AppLockPolicy is not configured when disabled (TASK-0048)")
+        Check(Not AppLockPolicy.IsConfigured(True, ""), "AppLockPolicy is not configured when hash is missing (TASK-0048)")
+        Check(AppLockPolicy.IsConfigured(True, hash1), "AppLockPolicy is configured when enabled with valid hash (TASK-0048)")
+
+        Check(Not AppLockPolicy.ShouldLockOnStartup(False, True, hash1), "ShouldLockOnStartup is False when App Lock is disabled (TASK-0048)")
+        Check(Not AppLockPolicy.ShouldLockOnStartup(True, False, hash1), "ShouldLockOnStartup is False when lockOnStartup is False (TASK-0048)")
+        Check(AppLockPolicy.ShouldLockOnStartup(True, True, hash1), "ShouldLockOnStartup is True when enabled and lockOnStartup is True (TASK-0048)")
+
+        Check(Not AppLockPolicy.ShouldLockForIdle(False, 5, hash1, TimeSpan.FromMinutes(10)), "ShouldLockForIdle is False when disabled (TASK-0048)")
+        Check(Not AppLockPolicy.ShouldLockForIdle(True, 0, hash1, TimeSpan.FromHours(2)), "ShouldLockForIdle is False when idleMinutes is 0 (manual only) (TASK-0048)")
+        Check(Not AppLockPolicy.ShouldLockForIdle(True, 15, hash1, TimeSpan.FromMinutes(14)), "ShouldLockForIdle is False before timeout elapses (TASK-0048)")
+        Check(AppLockPolicy.ShouldLockForIdle(True, 15, hash1, TimeSpan.FromMinutes(15)), "ShouldLockForIdle is True once timeout elapses (TASK-0048)")
+
+        Check(Not AppLockPolicy.CanTriggerManualLock(False, hash1), "CanTriggerManualLock is False when disabled (TASK-0048)")
+        Check(AppLockPolicy.CanTriggerManualLock(True, hash1), "CanTriggerManualLock is True when configured (TASK-0048)")
+
+        ' 4. Idle timeout normalization and cooldown backoff
+        Check(AppLockPolicy.NormalizeIdleTimeoutMinutes(-5) = 0, "NormalizeIdleTimeoutMinutes clamps negative values to 0 (TASK-0048)")
+        Check(AppLockPolicy.NormalizeIdleTimeoutMinutes(5000) = 1440, "NormalizeIdleTimeoutMinutes clamps >1440 to 1440 (TASK-0048)")
+        Check(AppLockPolicy.GetCooldownSeconds(0) = 0 AndAlso AppLockPolicy.GetCooldownSeconds(4) = 0, "No cooldown for fewer than 5 failed attempts (TASK-0048)")
+        Check(AppLockPolicy.GetCooldownSeconds(5) = 5, "5s cooldown at 5 failed attempts (TASK-0048)")
+        Check(AppLockPolicy.GetCooldownSeconds(8) = 15, "15s cooldown at 8 failed attempts (TASK-0048)")
+        Check(AppLockPolicy.GetCooldownSeconds(10) = 30, "30s cooldown at 10+ failed attempts (TASK-0048)")
+
+        ' 5. Lock and LockOpen icons in IconManager
+        Check(Not String.IsNullOrWhiteSpace(UI.Icons.IconManager.GetPathData(UI.Icons.IconKey.Lock)),
+              "IconManager registers Lock vector path (TASK-0048)")
+        Check(Not String.IsNullOrWhiteSpace(UI.Icons.IconManager.GetPathData(UI.Icons.IconKey.LockOpen)),
+              "IconManager registers LockOpen vector path (TASK-0048)")
+
+        ' 6. 5-language localization parity for all App Lock keys
+        Dim lockKeys = {
+            "app_lock_section", "app_lock_enable", "app_lock_hint", "app_lock_on_startup",
+            "app_lock_idle_timeout", "app_lock_idle_never", "app_lock_idle_5m", "app_lock_idle_15m",
+            "app_lock_idle_30m", "app_lock_idle_60m", "app_lock_current_pin", "app_lock_new_pin",
+            "app_lock_confirm_pin", "app_lock_save_pin_btn", "app_lock_update_pin_btn", "app_lock_lock_now_btn",
+            "app_lock_status_disabled", "app_lock_status_active", "app_lock_status_pin_required",
+            "app_lock_enter_current_to_disable", "app_lock_wrong_current_pin", "app_lock_pin_too_short",
+            "app_lock_pin_mismatch", "app_lock_pin_saved", "app_lock_disabled_toast", "app_lock_tooltip",
+            "app_lock_overlay_title", "app_lock_overlay_subtitle", "app_lock_unlock_btn",
+            "app_lock_wrong_pin", "app_lock_cooldown_msg"
+        }
+        For Each langCode In {"en", "it", "fr", "es", "de"}
+            Dim loc = AppLocalizations.CreateForLanguage(langCode)
+            For Each key In lockKeys
+                Dim val = loc.Get(key)
+                Check(Not String.IsNullOrWhiteSpace(val) AndAlso Not String.Equals(val, key, StringComparison.Ordinal),
+                      $"Localization key '{key}' is translated for '{langCode}' (TASK-0048)")
+            Next
+        Next
+
+        ' 7. Source-level verification: disabled by default + SettingsWindow + MainWindow overlay & Ctrl+L
+        Dim repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."))
+        Dim settingsCtrlPath = Path.Combine(repoRoot, "SettingsController.vb")
+        Dim settingsXamlPath = Path.Combine(repoRoot, "SettingsWindow.xaml")
+        Dim mainXamlPath = Path.Combine(repoRoot, "MainWindow.xaml")
+        Dim mainVbPath = Path.Combine(repoRoot, "MainWindow.xaml.vb")
+
+        If File.Exists(settingsCtrlPath) Then
+            Dim src = File.ReadAllText(settingsCtrlPath)
+            Check(src.Contains("Private _appLockEnabled As Boolean = False", StringComparison.Ordinal) AndAlso
+                  src.Contains("GetBoolSetting(settings, ""appLockEnabled"", False)", StringComparison.Ordinal),
+                  "SettingsController defaults AppLockEnabled to False (TASK-0048)")
+        End If
+        If File.Exists(settingsXamlPath) Then
+            Dim xaml = File.ReadAllText(settingsXamlPath)
+            Check(xaml.Contains("x:Name=""CardAppLock""", StringComparison.Ordinal) AndAlso
+                  xaml.Contains("x:Name=""ChkEnableAppLock""", StringComparison.Ordinal) AndAlso
+                  xaml.Contains("x:Name=""ComboAppLockIdleTimeout""", StringComparison.Ordinal),
+                  "SettingsWindow.xaml includes Security & App Lock configuration card (TASK-0048)")
+        End If
+        If File.Exists(mainXamlPath) Then
+            Dim xaml = File.ReadAllText(mainXamlPath)
+            Check(xaml.Contains("x:Name=""AppLockOverlay""", StringComparison.Ordinal) AndAlso
+                  xaml.Contains("x:Name=""BtnAppLock""", StringComparison.Ordinal) AndAlso
+                  xaml.Contains("x:Name=""PwdUnlockPin""", StringComparison.Ordinal),
+                  "MainWindow.xaml includes AppLockOverlay and quick lock button (TASK-0048)")
+        End If
+        If File.Exists(mainVbPath) Then
+            Dim src = File.ReadAllText(mainVbPath)
+            Check(src.Contains("e.Key = Key.L", StringComparison.Ordinal) AndAlso
+                  src.Contains("GetLastInputInfo", StringComparison.Ordinal) AndAlso
+                  src.Contains("Public Sub LockApplication()", StringComparison.Ordinal),
+                  "MainWindow.xaml.vb wires Ctrl+L shortcut, Win32 idle detection, and LockApplication (TASK-0048)")
         End If
     End Sub
 End Module

@@ -289,7 +289,7 @@
                         </ui:ModernCard>
 
                         <!-- Card 3: Notifications & Focus -->
-                        <ui:ModernCard x:Name="CardNotifications" Header="Notifications &amp; Focus">
+                        <ui:ModernCard x:Name="CardNotifications" Header="Notifications &amp; Focus" Margin="0,0,0,16">
                             <StackPanel>
                                 <CheckBox x:Name="ChkShowMessagePopup"
                                           Content="Show message popup"
@@ -329,6 +329,159 @@
                                         <ComboBoxItem x:Name="CbiDndIndefinite" Content="Until turned off" Tag="indefinite"/>
                                     </ui:ModernComboBox>
                                 </Grid>
+                            </StackPanel>
+                        </ui:ModernCard>
+
+                        <!-- Card 4: Security & Application Lock (TASK-0048) -->
+                        <ui:ModernCard x:Name="CardAppLock" Header="Security &amp; App Lock">
+                            <ui:ModernCard.HeaderAction>
+                                <ui:StatusBadge x:Name="BadgeAppLockStatus"
+                                                Text="Disabled"
+                                                Severity="Neutral"/>
+                            </ui:ModernCard.HeaderAction>
+
+                            <StackPanel>
+                                <CheckBox x:Name="ChkEnableAppLock"
+                                          Content="Enable Application Lock (PIN / Master Password)"
+                                          Checked="ChkEnableAppLock_Changed"
+                                          Unchecked="ChkEnableAppLock_Changed"
+                                          Style="{StaticResource SettingsCheckBoxStyle}"/>
+
+                                <TextBlock x:Name="TxtAppLockHint"
+                                           Text="Protect HidaChat with a PIN or master password on startup, after inactivity, or instantly with Ctrl+L."
+                                           Style="{StaticResource SettingsHintTextStyle}"/>
+
+                                <StackPanel x:Name="PanelAppLockConfig" Visibility="Collapsed" Margin="0,12,0,0">
+                                    <Border Style="{StaticResource SettingsDividerStyle}" Margin="0,0,0,12"/>
+
+                                    <CheckBox x:Name="ChkAppLockOnStartup"
+                                              Content="Lock automatically on startup"
+                                              Checked="ChkAppLockOnStartup_Changed"
+                                              Unchecked="ChkAppLockOnStartup_Changed"
+                                              Style="{StaticResource SettingsCheckBoxStyle}"/>
+
+                                    <Grid Margin="0,8,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="LabelAppLockIdleTimeout"
+                                                   Text="Auto-lock after inactivity:"
+                                                   Style="{StaticResource SettingsRowLabelStyle}"
+                                                   Margin="0,0,12,0"/>
+                                        <ui:ModernComboBox x:Name="ComboAppLockIdleTimeout"
+                                                           Grid.Column="1"
+                                                           Width="180"
+                                                           SelectionChanged="ComboAppLockIdleTimeout_SelectionChanged">
+                                            <ComboBoxItem x:Name="CbiAppLockIdleNever" Content="Never (manual only)" Tag="0"/>
+                                            <ComboBoxItem x:Name="CbiAppLockIdle5m" Content="5 minutes" Tag="5"/>
+                                            <ComboBoxItem x:Name="CbiAppLockIdle15m" Content="15 minutes" Tag="15"/>
+                                            <ComboBoxItem x:Name="CbiAppLockIdle30m" Content="30 minutes" Tag="30"/>
+                                            <ComboBoxItem x:Name="CbiAppLockIdle60m" Content="60 minutes" Tag="60"/>
+                                        </ui:ModernComboBox>
+                                    </Grid>
+
+                                    <Border Style="{StaticResource SettingsDividerStyle}"/>
+
+                                    <!-- Current PIN / Password (shown only when a PIN is already set) -->
+                                    <StackPanel x:Name="RowAppLockCurrentPin" Visibility="Collapsed" Margin="0,0,0,10">
+                                        <TextBlock x:Name="LabelAppLockCurrentPin"
+                                                   Text="Current PIN / Password"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                                   FontSize="12.5"
+                                                   FontWeight="Medium"
+                                                   Margin="0,0,0,4"/>
+                                        <Border Background="{DynamicResource AppBackgroundBrush}"
+                                                BorderBrush="{DynamicResource BorderStrongBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="6"
+                                                Padding="10,7">
+                                            <PasswordBox x:Name="PwdAppLockCurrent"
+                                                         Background="Transparent"
+                                                         BorderThickness="0"
+                                                         Foreground="{DynamicResource TextPrimaryBrush}"
+                                                         CaretBrush="{DynamicResource AccentBrush}"
+                                                         FontSize="13.5"
+                                                         MaxLength="128"/>
+                                        </Border>
+                                    </StackPanel>
+
+                                    <!-- New PIN / Password + Confirmation -->
+                                    <Grid Margin="0,0,0,10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="12"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock x:Name="LabelAppLockNewPin"
+                                                       Text="New PIN / Password (min. 4 characters)"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                                       FontSize="12.5"
+                                                       FontWeight="Medium"
+                                                       Margin="0,0,0,4"/>
+                                            <Border Background="{DynamicResource AppBackgroundBrush}"
+                                                    BorderBrush="{DynamicResource BorderStrongBrush}"
+                                                    BorderThickness="1"
+                                                    CornerRadius="6"
+                                                    Padding="10,7">
+                                                <PasswordBox x:Name="PwdAppLockNew"
+                                                             Background="Transparent"
+                                                             BorderThickness="0"
+                                                             Foreground="{DynamicResource TextPrimaryBrush}"
+                                                             CaretBrush="{DynamicResource AccentBrush}"
+                                                             FontSize="13.5"
+                                                             MaxLength="128"/>
+                                            </Border>
+                                        </StackPanel>
+
+                                        <StackPanel Grid.Column="2">
+                                            <TextBlock x:Name="LabelAppLockConfirmPin"
+                                                       Text="Confirm PIN / Password"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                                       FontSize="12.5"
+                                                       FontWeight="Medium"
+                                                       Margin="0,0,0,4"/>
+                                            <Border Background="{DynamicResource AppBackgroundBrush}"
+                                                    BorderBrush="{DynamicResource BorderStrongBrush}"
+                                                    BorderThickness="1"
+                                                    CornerRadius="6"
+                                                    Padding="10,7">
+                                                <PasswordBox x:Name="PwdAppLockConfirm"
+                                                             Background="Transparent"
+                                                             BorderThickness="0"
+                                                             Foreground="{DynamicResource TextPrimaryBrush}"
+                                                             CaretBrush="{DynamicResource AccentBrush}"
+                                                             FontSize="13.5"
+                                                             MaxLength="128"/>
+                                            </Border>
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <TextBlock x:Name="TxtAppLockFeedback"
+                                               Text=""
+                                               FontSize="12.5"
+                                               FontWeight="SemiBold"
+                                               TextWrapping="Wrap"
+                                               Visibility="Collapsed"
+                                               Margin="0,0,0,10"/>
+
+                                    <StackPanel Orientation="Horizontal">
+                                        <ui:ModernButton x:Name="BtnSaveAppLockPin"
+                                                         Content="Save PIN / Password"
+                                                         Variant="Primary"
+                                                         IconKey="Lock"
+                                                         Click="BtnSaveAppLockPin_Click"
+                                                         Margin="0,0,10,0"/>
+                                        <ui:ModernButton x:Name="BtnLockNowSettings"
+                                                         Content="Lock Now (Ctrl+L)"
+                                                         Variant="Secondary"
+                                                         IconKey="Lock"
+                                                         Click="BtnLockNowSettings_Click"
+                                                         Visibility="Collapsed"/>
+                                    </StackPanel>
+                                </StackPanel>
                             </StackPanel>
                         </ui:ModernCard>
                     </StackPanel>

@@ -7,11 +7,6 @@
 
 ## UI, UX e Rifiniture Visive
 
-- [ ] **TASK-0048** [Media] Blocco dell'Applicazione con PIN / Master Password (App Lock)
-  - **Descrizione**: Possibilità di proteggere HidaChat con un PIN o password all'avvio o dopo un periodo configurabile di inattività (es. 5, 15, 30 minuti), oltre alla possibilità di bloccare istantaneamente la schermata con `Ctrl+L`.
-  - **Implementazione**: Overlay modale WPF che oscura la finestra e disabilita le WebView2 fino all'inserimento del PIN corretto (memorizzato con hash sicuro in `settings.json`).
-  - **Impatto**: Medio-Alto | **Sforzo**: Medio
-
 - [ ] **TASK-0049** [Media] Quick Switcher & Command Palette (`Ctrl+K`)
   - **Descrizione**: Finestra modale di ricerca e navigazione rapida a scomparsa (`Ctrl+K` o `Ctrl+P`) in stile VS Code / Ferdium per:
     - Passare al volo tra gli account attivi digitando il nome.

@@ -4,6 +4,7 @@
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:local="clr-namespace:HidaChat"
+        xmlns:ui="clr-namespace:HidaChat.UI.Controls"
         mc:Ignorable="d"
         Title="HidaChat"
         Height="700"
@@ -211,6 +212,13 @@
                         </Grid>
                     </Button>
 
+                    <!-- Quick Application Lock Button (TASK-0048, visible only when App Lock is enabled) -->
+                    <Button x:Name="BtnAppLock" Click="BtnAppLock_Click" Width="32" Height="32" Margin="0,0,4,0" ToolTip="Lock Application (Ctrl+L)" AutomationProperties.Name="Lock Application" Visibility="Collapsed" Style="{StaticResource HeaderIconButtonStyle}">
+                        <Path x:Name="AppLockIcon"
+                              Data="M12,17A2,2 0 0,0 14,15C14,13.89 13.1,13 12,13A2,2 0 0,0 10,15A2,2 0 0,0 12,17M18,8A2,2 0 0,1 20,10V20A2,2 0 0,1 18,22H6A2,2 0 0,1 4,20V10C4,8.89 4.9,8 6,8H7V6A5,5 0 0,1 12,1A5,5 0 0,1 17,6V8H18M12,3A3,3 0 0,0 9,6V8H15V6A3,3 0 0,0 12,3Z"
+                              Fill="{DynamicResource TextSecondaryBrush}" Width="15" Height="15" Stretch="Uniform"/>
+                    </Button>
+
                     <!-- Do Not Disturb (Focus Mode) Button -->
                     <Button x:Name="BtnDnd" Click="BtnDnd_Click" Width="32" Height="32" Margin="0,0,4,0" ToolTip="Do Not Disturb" AutomationProperties.Name="Do Not Disturb" Style="{StaticResource HeaderIconButtonStyle}">
                         <Button.ContextMenu>
@@ -282,7 +290,8 @@
             </Grid>
 
             <!-- Custom Horizontal Account Bar -->
-            <Border Grid.Row="1"
+            <Border x:Name="AccountsBarBorder"
+                    Grid.Row="1"
                     Background="{DynamicResource AppBackgroundBrush}"
                     BorderThickness="0,1,0,1"
                     BorderBrush="{DynamicResource BorderSubtleBrush}"
@@ -394,6 +403,93 @@
             <!-- Main WebViews Holder Grid -->
             <Grid Grid.Row="2" x:Name="WebViewsGrid" Background="{DynamicResource AppBackgroundBrush}">
                 <!-- WebView2 controls are populated dynamically in VB.NET -->
+            </Grid>
+
+            <!-- Application Lock Modal Overlay (TASK-0048) -->
+            <Grid x:Name="AppLockOverlay"
+                  Grid.Row="1"
+                  Grid.RowSpan="2"
+                  Panel.ZIndex="100"
+                  Background="{DynamicResource AppBackgroundBrush}"
+                  Visibility="Collapsed">
+                <Border Background="{DynamicResource SurfaceBrush}"
+                        BorderBrush="{DynamicResource BorderSubtleBrush}"
+                        BorderThickness="1"
+                        CornerRadius="12"
+                        Padding="32,28"
+                        Width="380"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        SnapsToDevicePixels="True">
+                    <StackPanel>
+                        <Border Width="56"
+                                Height="56"
+                                CornerRadius="28"
+                                Background="{DynamicResource AccentSubtleBrush}"
+                                HorizontalAlignment="Center"
+                                Margin="0,0,0,16">
+                            <Path Data="M12,17A2,2 0 0,0 14,15C14,13.89 13.1,13 12,13A2,2 0 0,0 10,15A2,2 0 0,0 12,17M18,8A2,2 0 0,1 20,10V20A2,2 0 0,1 18,22H6A2,2 0 0,1 4,20V10C4,8.89 4.9,8 6,8H7V6A5,5 0 0,1 12,1A5,5 0 0,1 17,6V8H18M12,3A3,3 0 0,0 9,6V8H15V6A3,3 0 0,0 12,3Z"
+                                  Fill="{DynamicResource AccentBrush}"
+                                  Width="26"
+                                  Height="26"
+                                  Stretch="Uniform"
+                                  HorizontalAlignment="Center"
+                                  VerticalAlignment="Center"/>
+                        </Border>
+
+                        <TextBlock x:Name="TxtAppLockOverlayTitle"
+                                   Text="HidaChat is Locked"
+                                   FontSize="18"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                   HorizontalAlignment="Center"
+                                   TextAlignment="Center"/>
+
+                        <TextBlock x:Name="TxtAppLockOverlaySubtitle"
+                                   Text="Enter your PIN or master password to unlock."
+                                   FontSize="13"
+                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                   HorizontalAlignment="Center"
+                                   TextAlignment="Center"
+                                   TextWrapping="Wrap"
+                                   Margin="0,6,0,20"/>
+
+                        <Border Background="{DynamicResource AppBackgroundBrush}"
+                                BorderBrush="{DynamicResource BorderStrongBrush}"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                Padding="12,9"
+                                Margin="0,0,0,10">
+                            <PasswordBox x:Name="PwdUnlockPin"
+                                         Background="Transparent"
+                                         BorderThickness="0"
+                                         Foreground="{DynamicResource TextPrimaryBrush}"
+                                         CaretBrush="{DynamicResource AccentBrush}"
+                                         FontSize="14"
+                                         MaxLength="128"
+                                         AutomationProperties.Name="PIN or Master Password"
+                                         KeyDown="PwdUnlockPin_KeyDown"/>
+                        </Border>
+
+                        <TextBlock x:Name="TxtAppLockOverlayError"
+                                   Text=""
+                                   FontSize="12.5"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource ErrorBrush}"
+                                   TextAlignment="Center"
+                                   TextWrapping="Wrap"
+                                   Visibility="Collapsed"
+                                   Margin="0,0,0,12"/>
+
+                        <ui:ModernButton x:Name="BtnUnlockApp"
+                                         Content="Unlock"
+                                         Variant="Primary"
+                                         IconKey="LockOpen"
+                                         HorizontalAlignment="Stretch"
+                                         Click="BtnUnlockApp_Click"
+                                         Margin="0,4,0,0"/>
+                    </StackPanel>
+                </Border>
             </Grid>
 
             <!-- Resize grip -->

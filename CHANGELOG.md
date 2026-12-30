@@ -5,6 +5,16 @@
 
 ---
 
+## [1.7.3-beta] - 2026-12-30
+
+### Pre-release / Beta — Application Lock with PIN / Master Password (App Lock)
+- **Application Lock (`AppLockPolicy.vb`, `UI/Icons/IconManager.vb`, `SettingsController.vb`, `SettingsWindow.xaml`, `SettingsWindow.xaml.vb`, `MainWindow.xaml`, `MainWindow.xaml.vb`, `Localization.vb`, `Constants.vb`, `Tests/SessionTests.vb` — TASK-0048)**:
+  - **Added** optional Application Lock with PIN or Master Password (**disabled by default** in Settings → General → Security & App Lock) supporting automatic lock on startup, configurable inactivity auto-lock (`Never`, `5`, `15`, `30`, `60` minutes via Win32 `GetLastInputInfo`), and instant manual lock via `Ctrl+L` or the title bar lock button.
+  - **Security**: Stored PIN / Master Password as a portable salted PBKDF2-HMAC-SHA256 hash (`100,000` iterations) in `data/settings.json` with constant-time verification, progressive cooldown after repeated failed unlock attempts, and current PIN verification required to change the PIN or disable App Lock.
+  - **Added** WPF modal `AppLockOverlay` that hides and disables active WebView2 instances and account tabs while locked (preventing Win32 HWND bleed-through) and blocks global shortcuts until unlocked.
+  - **Added** `Lock` and `LockOpen` Fluent vector icons in `IconManager.vb` and 31 localized UI strings (`app_lock_*`) across all 5 supported languages (`en`, `it`, `fr`, `es`, `de`).
+  - **Added** regression tests (`TestAppLockPolicy`, 2496 passing regression assertions).
+
 ## [1.7.2-beta] - 2026-12-29
 
 ### Pre-release / Beta — Privacy Mode / Anti-Snooping Blur Shield

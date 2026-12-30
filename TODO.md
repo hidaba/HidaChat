@@ -7,11 +7,6 @@
 
 ## UI, UX & Visual Polish
 
-- [ ] **TASK-0048** [Medium] Application Lock with PIN / Master Password (App Lock)
-  - **Description**: Ability to secure HidaChat with a PIN or password on startup or after a configurable idle period (e.g., 5, 15, 30 minutes), in addition to the ability to lock the screen instantly with `Ctrl+L`.
-  - **Implementation**: WPF modal overlay dimming the window and disabling WebView2 instances until the correct PIN is entered (stored as a secure hash in `settings.json`).
-  - **Impact**: Medium-High | **Effort**: Medium
-
 - [ ] **TASK-0049** [Medium] Quick Switcher & Command Palette (`Ctrl+K`)
   - **Description**: Pop-up search and quick navigation modal window (`Ctrl+K` or `Ctrl+P`) in VS Code / Ferdium style to:
     - Switch on the fly between active accounts by typing their name.
