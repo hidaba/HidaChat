@@ -25,6 +25,9 @@ Public Class MainWindow
     Private _failedUnlockAttempts As Integer = 0
     Private _unlockCooldownUntilUtc As DateTime = DateTime.MinValue
     Private ReadOnly _recreationTasks As New Dictionary(Of String, Task)(StringComparer.OrdinalIgnoreCase)
+    Private Const AccountTabDragFormat As String = "HidaChat.AccountTabId"
+    Private _tabDragStartPoint As System.Windows.Point
+    Private _tabDragSourceAccountId As String = Nothing
 
     Public Sub New()
         InitializeComponent()
@@ -1054,7 +1057,7 @@ Public Class MainWindow
     End Sub
 
     ''' <summary>
-    ''' Localizza dinamicamente le voci del menu contestuale della scheda account all'apertura.
+    ''' Dynamically localizes and updates enabled state of account tab context menu items when opened.
     ''' </summary>
     Private Sub AccountTab_ContextMenuOpened(sender As Object, e As RoutedEventArgs)
         Try
@@ -1063,32 +1066,168 @@ Public Class MainWindow
                 Dim loc = _settingsController?.Localizations
                 Dim btn = TryCast(cm.PlacementTarget, Button)
                 Dim acc = TryCast(btn?.DataContext, AppAccounts)
-                If loc IsNot Nothing Then
-                    For Each item In cm.Items
-                        Dim mi = TryCast(item, MenuItem)
-                        If mi IsNot Nothing Then
-                            Dim tagStr = mi.Tag?.ToString()
-                            If tagStr = "mute_toggle" Then
+                Dim accIndex = If(acc IsNot Nothing AndAlso _accountManager IsNot Nothing, _accountManager.GetAccountIndex(acc.Id), -1)
+                Dim accCount = If(_accountManager?.Accounts IsNot Nothing, _accountManager.Accounts.Count, 0)
+                For Each item In cm.Items
+                    Dim mi = TryCast(item, MenuItem)
+                    If mi IsNot Nothing Then
+                        Dim tagStr = mi.Tag?.ToString()
+                        If tagStr = "mute_toggle" Then
+                            If loc IsNot Nothing Then
                                 If acc IsNot Nothing AndAlso acc.IsMuted Then
                                     mi.Header = loc.Get("account_unmute_tab")
                                 Else
                                     mi.Header = loc.Get("account_mute_tab")
                                 End If
-                            ElseIf tagStr = "copy_link" Then
-                                mi.Header = loc.Get("account_copy_link")
-                            ElseIf tagStr = "rename" Then
-                                mi.Header = loc.Get("rename")
-                            ElseIf tagStr = "clean_cache" Then
-                                mi.Header = loc.Get("account_clean_cache")
-                            ElseIf tagStr = "repair_tab" Then
-                                mi.Header = loc.Get("account_repair_tab")
                             End If
+                        ElseIf tagStr = "copy_link" Then
+                            If loc IsNot Nothing Then mi.Header = loc.Get("account_copy_link")
+                        ElseIf tagStr = "move_left" Then
+                            If loc IsNot Nothing Then mi.Header = loc.Get("account_move_left")
+                            mi.IsEnabled = AccountLoadSafetyPolicy.CanMoveAccount(accIndex, accCount, -1)
+                        ElseIf tagStr = "move_right" Then
+                            If loc IsNot Nothing Then mi.Header = loc.Get("account_move_right")
+                            mi.IsEnabled = AccountLoadSafetyPolicy.CanMoveAccount(accIndex, accCount, 1)
+                        ElseIf tagStr = "rename" Then
+                            If loc IsNot Nothing Then mi.Header = loc.Get("rename")
+                        ElseIf tagStr = "clean_cache" Then
+                            If loc IsNot Nothing Then mi.Header = loc.Get("account_clean_cache")
+                        ElseIf tagStr = "repair_tab" Then
+                            If loc IsNot Nothing Then mi.Header = loc.Get("account_repair_tab")
                         End If
-                    Next
-                End If
+                    End If
+                Next
             End If
         Catch ex As Exception
             Debug.WriteLine($"AccountTab_ContextMenuOpened error: {ex.Message}")
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' Moves the selected account tab one position to the left without reloading its WebView2 session (TASK-0143).
+    ''' </summary>
+    Private Async Sub AccountTabMoveLeft_Click(sender As Object, e As RoutedEventArgs)
+        Try
+            Dim menuItem = TryCast(sender, MenuItem)
+            Dim contextMenu = TryCast(menuItem?.Parent, ContextMenu)
+            Dim btn = TryCast(contextMenu?.PlacementTarget, Button)
+            Dim acc = TryCast(btn?.DataContext, AppAccounts)
+            If acc IsNot Nothing AndAlso _accountManager IsNot Nothing Then
+                Await _accountManager.MoveAccountByOffsetAsync(acc.Id, -1)
+            End If
+        Catch ex As Exception
+            Debug.WriteLine($"AccountTabMoveLeft_Click error: {ex.Message}")
+            Application.LogUnhandledException("MainWindow.AccountTabMoveLeft_Click", ex)
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' Moves the selected account tab one position to the right without reloading its WebView2 session (TASK-0143).
+    ''' </summary>
+    Private Async Sub AccountTabMoveRight_Click(sender As Object, e As RoutedEventArgs)
+        Try
+            Dim menuItem = TryCast(sender, MenuItem)
+            Dim contextMenu = TryCast(menuItem?.Parent, ContextMenu)
+            Dim btn = TryCast(contextMenu?.PlacementTarget, Button)
+            Dim acc = TryCast(btn?.DataContext, AppAccounts)
+            If acc IsNot Nothing AndAlso _accountManager IsNot Nothing Then
+                Await _accountManager.MoveAccountByOffsetAsync(acc.Id, 1)
+            End If
+        Catch ex As Exception
+            Debug.WriteLine($"AccountTabMoveRight_Click error: {ex.Message}")
+            Application.LogUnhandledException("MainWindow.AccountTabMoveRight_Click", ex)
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' Records the drag start position on an account tab button to initiate drag-and-drop tab reordering (TASK-0143).
+    ''' </summary>
+    Private Sub AccountTab_PreviewMouseLeftButtonDown(sender As Object, e As MouseButtonEventArgs)
+        _tabDragSourceAccountId = Nothing
+        If _accountManager?.Accounts Is Nothing OrElse _accountManager.Accounts.Count < 2 Then Return
+
+        ' Do not initiate a tab drag when clicking directly on the nested media/mute indicator button.
+        Dim origSource = TryCast(e.OriginalSource, DependencyObject)
+        While origSource IsNot Nothing AndAlso origSource IsNot sender
+            Dim nestedBtn = TryCast(origSource, Button)
+            If nestedBtn IsNot Nothing AndAlso nestedBtn.Name = "TabMediaButton" Then Return
+            origSource = VisualTreeHelper.GetParent(origSource)
+        End While
+
+        Dim btn = TryCast(sender, Button)
+        Dim acc = TryCast(btn?.DataContext, AppAccounts)
+        If acc Is Nothing OrElse String.IsNullOrWhiteSpace(acc.Id) Then Return
+
+        _tabDragStartPoint = e.GetPosition(Nothing)
+        _tabDragSourceAccountId = acc.Id
+    End Sub
+
+    ''' <summary>
+    ''' Starts a drag-and-drop operation when the user drags an account tab beyond the system drag threshold (TASK-0143).
+    ''' </summary>
+    Private Sub AccountTab_PreviewMouseMove(sender As Object, e As MouseEventArgs)
+        If e.LeftButton <> MouseButtonState.Pressed OrElse String.IsNullOrEmpty(_tabDragSourceAccountId) Then Return
+        If _accountManager?.Accounts Is Nothing OrElse _accountManager.Accounts.Count < 2 Then Return
+
+        Dim currentPos = e.GetPosition(Nothing)
+        Dim diffX = Math.Abs(currentPos.X - _tabDragStartPoint.X)
+        Dim diffY = Math.Abs(currentPos.Y - _tabDragStartPoint.Y)
+        If diffX < SystemParameters.MinimumHorizontalDragDistance AndAlso diffY < SystemParameters.MinimumVerticalDragDistance Then
+            Return
+        End If
+
+        Dim btn = TryCast(sender, Button)
+        If btn Is Nothing Then Return
+
+        Dim dragAccountId = _tabDragSourceAccountId
+        _tabDragSourceAccountId = Nothing
+        Try
+            Dim dragData As New DataObject(AccountTabDragFormat, dragAccountId)
+            DragDrop.DoDragDrop(btn, dragData, DragDropEffects.Move)
+        Catch ex As Exception
+            Debug.WriteLine($"AccountTab_PreviewMouseMove drag error: {ex.Message}")
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' Validates drag-over target feedback for account tab reordering (TASK-0143).
+    ''' </summary>
+    Private Sub AccountTab_DragOver(sender As Object, e As DragEventArgs)
+        If Not e.Data.GetDataPresent(AccountTabDragFormat) Then
+            e.Effects = DragDropEffects.None
+            Return
+        End If
+
+        Dim sourceAccountId = TryCast(e.Data.GetData(AccountTabDragFormat), String)
+        Dim targetBtn = TryCast(sender, Button)
+        Dim targetAcc = TryCast(targetBtn?.DataContext, AppAccounts)
+        If String.IsNullOrWhiteSpace(sourceAccountId) OrElse targetAcc Is Nothing OrElse String.Equals(sourceAccountId, targetAcc.Id, StringComparison.Ordinal) Then
+            e.Effects = DragDropEffects.None
+        Else
+            e.Effects = DragDropEffects.Move
+        End If
+        e.Handled = True
+    End Sub
+
+    ''' <summary>
+    ''' Completes drag-and-drop reordering of an account tab onto another tab without reloading WebView2 sessions (TASK-0143).
+    ''' </summary>
+    Private Async Sub AccountTab_Drop(sender As Object, e As DragEventArgs)
+        Try
+            If Not e.Data.GetDataPresent(AccountTabDragFormat) OrElse _accountManager Is Nothing Then Return
+            Dim sourceAccountId = TryCast(e.Data.GetData(AccountTabDragFormat), String)
+            Dim targetBtn = TryCast(sender, Button)
+            Dim targetAcc = TryCast(targetBtn?.DataContext, AppAccounts)
+            If String.IsNullOrWhiteSpace(sourceAccountId) OrElse targetAcc Is Nothing Then Return
+
+            Dim targetIndex = _accountManager.GetAccountIndex(targetAcc.Id)
+            If targetIndex >= 0 Then
+                Await _accountManager.MoveAccountAsync(sourceAccountId, targetIndex)
+            End If
+            e.Handled = True
+        Catch ex As Exception
+            Debug.WriteLine($"AccountTab_Drop error: {ex.Message}")
+            Application.LogUnhandledException("MainWindow.AccountTab_Drop", ex)
         End Try
     End Sub
 

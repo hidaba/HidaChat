@@ -21,26 +21,11 @@
   - **Test di accettazione**: Avviare l'applicazione con 3 account già censiti e verificare che il pulsante "+" risulti immediatamente disabilitato all'avvio.
   - **Priorità**: P3 (Gravità bassa) | **Impatto**: Basso | **Sforzo**: Basso
 
-- [ ] **TASK-0143** [Media] Consentire lo spostamento e il riordino della posizione degli account nella barra schede e nelle impostazioni
-  - **File**: `AccountManager.vb`, `MainWindow.xaml`, `MainWindow.xaml.vb`, `SettingsWindow.xaml`, `SettingsWindow.xaml.vb`, `Localization.vb`
-  - **Problema / Esigenza**: Attualmente gli account vengono mostrati esclusivamente in ordine di creazione, senza alcuna possibilità per l'utente di modificarne la posizione nella barra delle schede di `MainWindow` o nell'elenco account di `SettingsWindow`.
-  - **Fix da implementare**:
-    - Aggiungere un metodo `MoveAccountAsync` (o di scambio/riordino indice) in `AccountManager.vb` che aggiorni l'ordine della collezione `_accounts` senza disporre o ricaricare le istanze WebView2 attive e salvi il nuovo ordine in `settings.json` (rispettando i controlli di sicurezza `_loadFailed`).
-    - Supportare il riordino sia in `MainWindow` (`AccountsList`, es. drag-and-drop delle schede e/o menu contestuale Sposta a sinistra / Sposta a destra) sia in `SettingsWindow` (`AccountsList`, es. pulsanti Sposta su / Sposta giù o drag-and-drop).
-    - Mantenere sincronizzati `MainWindow` e `SettingsWindow` al cambio d'ordine degli account, preservando la selezione dell'account attivo.
-    - Aggiungere le relative etichette/tooltip localizzati in tutti i 5 dizionari di `Localization.vb` (`en`, `it`, `fr`, `es`, `de`).
-  - **Test di accettazione**: Riordinare gli account sia da `MainWindow` che da `SettingsWindow`; verificare che le sessioni WebView2 attive restino intatte senza ricaricamenti, che la scheda attiva resti selezionata e che il nuovo ordine venga mantenuto dopo il riavvio dell'applicazione.
-  - **Priorità**: P2 (Gravità media) | **Impatto**: Medio | **Sforzo**: Basso-Medio
-
 ## Integrazione Piattaforme
 
-- [ ] **TASK-0051** [Alta] Estensione a Nuove Piattaforme Web (Microsoft Teams, Slack)
-  - **Descrizione**: Estendere l'architettura `AppAccounts` per consentire all'utente di aggiungere schede per **Microsoft Teams** (`https://teams.microsoft.com/v2/`) o **Slack** (`https://app.slack.com/client`) con icone vettoriali e temi dedicati. (Nota: integrazione Discord completata e verificata in TASK-0115).
-  - **Impatto**: Alto | **Sforzo**: Medio
-
-- [ ] **TASK-0113** [Bassa] Integrazione e supporto nativo per la chat Microsoft Teams (Teams Web)
+- [ ] **TASK-0051** [Alta] Integrazione e supporto nativo per Microsoft Teams (Teams Web)
   - **File**: `PlatformDefinition.vb`, `AppAccounts.vb`, `SettingsWindow.xaml`, `SettingsWindow.xaml.vb`, `Scripts/notification.js`
-  - **Problema / Esigenza**: Consentire agli utenti di aggiungere e gestire account per **Microsoft Teams** direttamente all'interno di HidaChat, affiancandolo a WhatsApp, Telegram e Discord per una gestione unificata della messaggistica di lavoro e collaborazione.
+  - **Problema / Esigenza**: Estendere l'architettura `AppAccounts` per consentire agli utenti di aggiungere e gestire account **Microsoft Teams** (`https://teams.microsoft.com/v2/`) direttamente all'interno di HidaChat, affiancandolo a WhatsApp, Telegram e Discord per una gestione unificata della messaggistica di lavoro e collaborazione, con icone vettoriali e temi dedicati. (Nota: integrazione Discord completata e verificata in TASK-0115; Slack separato in TASK-0147; accorpato con il precedente TASK-0113).
   - **Specifiche & Soluzione da implementare**:
     - **Modello Piattaforma (`PlatformDefinition.vb`)**:
       - Aggiungere il valore `Teams` (o `MicrosoftTeams`) all'enumerazione `ChatPlatform`.
@@ -53,7 +38,11 @@
     - **Interfaccia Utente (`SettingsWindow.xaml`)**:
       - Aggiunta della voce "Microsoft Teams" nel menu a tendina di selezione piattaforma account.
   - **Test di accettazione**: Aggiungere un nuovo account impostando la piattaforma "Microsoft Teams", effettuare il login su Teams Web, inviare/ricevere messaggi e verificare la corretta comparsa dei badge di notifica e del popup con icona Teams.
-  - **Priorità**: P3 (Gravità bassa) | **Impatto**: Medio-Alto | **Sforzo**: Medio
+  - **Impatto**: Alto | **Sforzo**: Medio
+
+- [ ] **TASK-0147** [Alta] Estensione a Nuove Piattaforme Web: Slack
+  - **Descrizione**: Estendere l'architettura `AppAccounts` per consentire all'utente di aggiungere schede per **Slack** (`https://app.slack.com/client`) con icone vettoriali e temi dedicati. (Separato da TASK-0051).
+  - **Impatto**: Alto | **Sforzo**: Medio
 
 - [ ] **TASK-0114** [Bassa] Integrazione e supporto nativo per la chat Facebook Messenger (Messenger Web)
   - **File**: `PlatformDefinition.vb`, `AppAccounts.vb`, `SettingsWindow.xaml`, `SettingsWindow.xaml.vb`, `Scripts/notification.js`

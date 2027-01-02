@@ -5,6 +5,16 @@
 
 ---
 
+## [1.7.4-beta] - 2027-01-02
+
+### Pre-release / Beta — Account Tab & Settings Reordering
+- **Account Reordering (`AccountLoadSafetyPolicy.vb`, `AccountManager.vb`, `MainWindow.xaml`, `MainWindow.xaml.vb`, `SettingsWindow.xaml`, `SettingsWindow.xaml.vb`, `UI/Icons/IconManager.vb`, `Localization.vb`, `Constants.vb`, `Tests/SessionTests.vb` — TASK-0143)**:
+  - **Added** non-destructive account reordering (`AccountManager.MoveAccountAsync` / `MoveAccountByOffsetAsync`) using `ObservableCollection.Move` so active WebView2 sessions stay intact without reloading, the active tab remains selected, and the updated order persists to `settings.json` (respecting `_loadFailed` safety guards).
+  - **Added** drag-and-drop tab reordering and context menu actions (**Move left** / **Move right**) in `MainWindow`'s account tab strip.
+  - **Added** Fluent Move Up / Move Down buttons (`BtnMoveAccountUp`, `BtnMoveAccountDown` using `IconKey.ChevronUp` / `IconKey.ChevronDown`) in `SettingsWindow` → Accounts, kept live-synchronized with `MainWindow`.
+  - **Added** 4 localized UI strings (`account_move_left`, `account_move_right`, `account_move_up`, `account_move_down`) across all 5 supported languages (`en`, `it`, `fr`, `es`, `de`).
+  - **Added** regression tests (`TestAccountReordering`, 2548 passing regression assertions).
+
 ## [1.7.3-beta] - 2026-12-30
 
 ### Pre-release / Beta — Application Lock with PIN / Master Password (App Lock)

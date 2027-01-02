@@ -14,6 +14,6 @@ ReleaseDate: 2026-12-28
 Installers:
   - Architecture: x64
     InstallerUrl: https://github.com/hidaba/HidaChat/releases/download/v1.7.0/HidaChat-v1.7.0.zip
-    InstallerSha256: 60ACC597DEFED6CCB0FE0D1884D2C1A5393FB9AE804D6EC26B1F8F9348EDBD17
+    InstallerSha256: 600CDD41DEC2CAE0CFD05019DA5B3432CCB9F3872C93F86F94648C1255CEF333
 ManifestType: installer
 ManifestVersion: 1.28.0

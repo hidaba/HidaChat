@@ -287,6 +287,91 @@ Public Class AccountLoadSafetyPolicy
         Return firstValidId
     End Function
 
+    ''' <summary>
+    ''' Returns True if an account at the specified 0-based index can be moved by delta positions
+    ''' within a collection of totalCount accounts (TASK-0143).
+    ''' </summary>
+    Public Shared Function CanMoveAccount(currentIndex As Integer, totalCount As Integer, delta As Integer) As Boolean
+        If totalCount < 2 OrElse delta = 0 Then Return False
+        If currentIndex < 0 OrElse currentIndex >= totalCount Then Return False
+        Dim targetIndex = currentIndex + delta
+        Return targetIndex >= 0 AndAlso targetIndex < totalCount AndAlso targetIndex <> currentIndex
+    End Function
+
+    ''' <summary>
+    ''' Validates and resolves source and destination indices for moving an account to an explicit target index (TASK-0143).
+    ''' Returns False if the account is not found, the collection has fewer than 2 items, targetIndex is out of range,
+    ''' or the account is already at targetIndex.
+    ''' </summary>
+    Public Shared Function TryResolveAccountMove(
+        accountIds As IReadOnlyList(Of String),
+        accountId As String,
+        targetIndex As Integer,
+        ByRef fromIndex As Integer,
+        ByRef toIndex As Integer
+    ) As Boolean
+        fromIndex = -1
+        toIndex = -1
+
+        If accountIds Is Nothing OrElse accountIds.Count < 2 OrElse String.IsNullOrWhiteSpace(accountId) Then
+            Return False
+        End If
+
+        If targetIndex < 0 OrElse targetIndex >= accountIds.Count Then
+            Return False
+        End If
+
+        For i As Integer = 0 To accountIds.Count - 1
+            If String.Equals(accountIds(i), accountId, StringComparison.Ordinal) Then
+                fromIndex = i
+                Exit For
+            End If
+        Next
+
+        If fromIndex < 0 OrElse fromIndex = targetIndex Then
+            Return False
+        End If
+
+        toIndex = targetIndex
+        Return True
+    End Function
+
+    ''' <summary>
+    ''' Validates and resolves source and destination indices for moving an account by a relative offset
+    ''' (e.g. -1 for left/up, +1 for right/down) (TASK-0143).
+    ''' </summary>
+    Public Shared Function TryResolveAccountMoveByOffset(
+        accountIds As IReadOnlyList(Of String),
+        accountId As String,
+        delta As Integer,
+        ByRef fromIndex As Integer,
+        ByRef toIndex As Integer
+    ) As Boolean
+        fromIndex = -1
+        toIndex = -1
+
+        If accountIds Is Nothing OrElse accountIds.Count < 2 OrElse String.IsNullOrWhiteSpace(accountId) OrElse delta = 0 Then
+            Return False
+        End If
+
+        For i As Integer = 0 To accountIds.Count - 1
+            If String.Equals(accountIds(i), accountId, StringComparison.Ordinal) Then
+                fromIndex = i
+                Exit For
+            End If
+        Next
+
+        If fromIndex < 0 Then Return False
+
+        Dim targetIndex = fromIndex + delta
+        If targetIndex < 0 OrElse targetIndex >= accountIds.Count Then
+            Return False
+        End If
+
+        toIndex = targetIndex
+        Return True
+    End Function
+
 End Class
 
 ''' <summary>

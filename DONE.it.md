@@ -3,6 +3,18 @@
 [![Italiano](https://img.shields.io/badge/Lingua-Italiano-green.svg)](DONE.it.md)
 [![English](https://img.shields.io/badge/Language-English-blue.svg)](DONE.md)
 
+## 2027-01-02
+
+- [x] **TASK-0143** [Media] Consentire lo spostamento e il riordino della posizione degli account nella barra schede e nelle impostazioni
+  - Risultato:
+    - Aggiunti gli helper puri di validazione riordino (`CanMoveAccount`, `TryResolveAccountMove`, `TryResolveAccountMoveByOffset`) in `AccountLoadSafetyPolicy.vb`.
+    - Aggiunti `GetAccountIndex`, `MoveAccountAsync` e `MoveAccountByOffsetAsync` in `AccountManager.vb` tramite `ObservableCollection.Move` per riordinare gli account in-place senza disporre o ricaricare le istanze WebView2 attive, preservando la selezione della scheda attiva e salvando il nuovo ordine in `settings.json` (rispettando le protezioni `_loadFailed`).
+    - Aggiunti il riordino delle schede tramite drag-and-drop (`AllowDrop`, `PreviewMouseLeftButtonDown`, `PreviewMouseMove`, `DragOver`, `Drop`) e le voci localizzate nel menu contestuale (**Sposta a sinistra** / **Sposta a destra**) con abilitazione dinamica ai bordi in `MainWindow.xaml(.vb)`.
+    - Aggiunta l'icona vettoriale `IconKey.ChevronUp` in `UI/Icons/IconManager.vb` e i pulsanti Fluent Sposta su / Sposta giù (`BtnMoveAccountUp`, `BtnMoveAccountDown`) in `SettingsWindow.xaml(.vb)` sincronizzati in tempo reale con `MainWindow` tramite `AccountManager`.
+    - Aggiunte 4 stringhe UI localizzate (`account_move_left`, `account_move_right`, `account_move_up`, `account_move_down`) in tutte e 5 le lingue (`en`, `it`, `fr`, `es`, `de`) in `Localization.vb`.
+    - Aggiunti i test di regressione `TestAccountReordering` in `Tests/SessionTests.vb`.
+  - Verifica: Superati `dotnet build -c Release --nologo WhatsAppVB\HidaChat.vbproj` (0 avvisi, 0 errori), `dotnet run -c Release --project WhatsAppVB\Tests\HidaChat.SessionTests.vbproj` (2548 asserzioni di regressione superate) e gli script di audit UI (`Find-HardcodedUiIssues.ps1`, `Test-UiLayouts.ps1`).
+
 ## 2026-12-30
 
 - [x] **TASK-0048** [Media] Blocco dell'Applicazione con PIN / Master Password (App Lock)

@@ -500,6 +500,7 @@ Module SessionTests
             TestTsnetNeedsLoginFastFailAndClassification()
             TestPrivacyModeBlurShield()
             TestAppLockPolicy()
+            TestAccountReordering()
         Finally
             NetworkProfileSync.ReleaseSessionLock("unit")
             Directory.Delete(testRoot, recursive:=True)
@@ -5294,6 +5295,124 @@ Module SessionTests
                   src.Contains("GetLastInputInfo", StringComparison.Ordinal) AndAlso
                   src.Contains("Public Sub LockApplication()", StringComparison.Ordinal),
                   "MainWindow.xaml.vb wires Ctrl+L shortcut, Win32 idle detection, and LockApplication (TASK-0048)")
+        End If
+    End Sub
+
+    Private Sub TestAccountReordering()
+        ' 1. CanMoveAccount boundary checks
+        Check(Not AccountLoadSafetyPolicy.CanMoveAccount(0, 0, 1), "CanMoveAccount returns False for empty list (TASK-0143)")
+        Check(Not AccountLoadSafetyPolicy.CanMoveAccount(0, 1, 1), "CanMoveAccount returns False for single account (TASK-0143)")
+        Check(Not AccountLoadSafetyPolicy.CanMoveAccount(0, 1, -1), "CanMoveAccount returns False moving left on single account (TASK-0143)")
+        Check(Not AccountLoadSafetyPolicy.CanMoveAccount(0, 3, -1), "First account cannot move left/up (TASK-0143)")
+        Check(AccountLoadSafetyPolicy.CanMoveAccount(0, 3, 1), "First account can move right/down (TASK-0143)")
+        Check(AccountLoadSafetyPolicy.CanMoveAccount(1, 3, -1), "Middle account can move left/up (TASK-0143)")
+        Check(AccountLoadSafetyPolicy.CanMoveAccount(1, 3, 1), "Middle account can move right/down (TASK-0143)")
+        Check(AccountLoadSafetyPolicy.CanMoveAccount(2, 3, -1), "Last account can move left/up (TASK-0143)")
+        Check(Not AccountLoadSafetyPolicy.CanMoveAccount(2, 3, 1), "Last account cannot move right/down (TASK-0143)")
+        Check(Not AccountLoadSafetyPolicy.CanMoveAccount(1, 3, 0), "Zero delta is rejected (TASK-0143)")
+        Check(Not AccountLoadSafetyPolicy.CanMoveAccount(-1, 3, 1), "Negative index is rejected (TASK-0143)")
+        Check(Not AccountLoadSafetyPolicy.CanMoveAccount(3, 3, -1), "Out-of-range index is rejected (TASK-0143)")
+
+        ' 2. TryResolveAccountMove explicit target index checks
+        Dim ids = New List(Of String) From {"acc-1", "acc-2", "acc-3"}
+        Dim fromIdx As Integer = -1
+        Dim toIdx As Integer = -1
+        Check(AccountLoadSafetyPolicy.TryResolveAccountMove(ids, "acc-3", 0, fromIdx, toIdx),
+              "TryResolveAccountMove succeeds moving last account to first (TASK-0143)")
+        Check(fromIdx = 2 AndAlso toIdx = 0, "TryResolveAccountMove resolves exact indices 2 -> 0 (TASK-0143)")
+        Check(Not AccountLoadSafetyPolicy.TryResolveAccountMove(ids, "acc-2", 1, fromIdx, toIdx),
+              "TryResolveAccountMove rejects no-op move to same index (TASK-0143)")
+        Check(Not AccountLoadSafetyPolicy.TryResolveAccountMove(ids, "acc-2", -1, fromIdx, toIdx),
+              "TryResolveAccountMove rejects negative target index (TASK-0143)")
+        Check(Not AccountLoadSafetyPolicy.TryResolveAccountMove(ids, "acc-2", 3, fromIdx, toIdx),
+              "TryResolveAccountMove rejects out-of-range target index (TASK-0143)")
+        Check(Not AccountLoadSafetyPolicy.TryResolveAccountMove(ids, "missing", 0, fromIdx, toIdx),
+              "TryResolveAccountMove rejects unknown account ID (TASK-0143)")
+        Check(Not AccountLoadSafetyPolicy.TryResolveAccountMove(New List(Of String) From {"only"}, "only", 0, fromIdx, toIdx),
+              "TryResolveAccountMove rejects single-item list (TASK-0143)")
+
+        ' 3. TryResolveAccountMoveByOffset checks
+        Check(AccountLoadSafetyPolicy.TryResolveAccountMoveByOffset(ids, "acc-2", -1, fromIdx, toIdx) AndAlso fromIdx = 1 AndAlso toIdx = 0,
+              "TryResolveAccountMoveByOffset moves middle account left/up (TASK-0143)")
+        Check(AccountLoadSafetyPolicy.TryResolveAccountMoveByOffset(ids, "acc-2", 1, fromIdx, toIdx) AndAlso fromIdx = 1 AndAlso toIdx = 2,
+              "TryResolveAccountMoveByOffset moves middle account right/down (TASK-0143)")
+        Check(Not AccountLoadSafetyPolicy.TryResolveAccountMoveByOffset(ids, "acc-1", -1, fromIdx, toIdx),
+              "TryResolveAccountMoveByOffset rejects moving first account past start (TASK-0143)")
+        Check(Not AccountLoadSafetyPolicy.TryResolveAccountMoveByOffset(ids, "acc-3", 1, fromIdx, toIdx),
+              "TryResolveAccountMoveByOffset rejects moving last account past end (TASK-0143)")
+
+        ' 4. ObservableCollection.Move preserves exact object reference and order
+        Dim col As New System.Collections.ObjectModel.ObservableCollection(Of Object)()
+        Dim activeObj = New Object()
+        Dim obj1 = New Object()
+        Dim obj3 = New Object()
+        col.Add(obj1)
+        col.Add(activeObj)
+        col.Add(obj3)
+        col.Move(1, 0)
+        Check(Object.ReferenceEquals(col(0), activeObj) AndAlso Object.ReferenceEquals(col(1), obj1) AndAlso Object.ReferenceEquals(col(2), obj3),
+              "ObservableCollection.Move reorders in-place preserving object identity (TASK-0143)")
+
+        ' 5. IconManager registers ChevronUp and ChevronDown for SettingsWindow reorder buttons
+        Check(Not String.IsNullOrWhiteSpace(UI.Icons.IconManager.GetPathData(UI.Icons.IconKey.ChevronUp)),
+              "IconManager registers ChevronUp vector path (TASK-0143)")
+        Check(Not String.IsNullOrWhiteSpace(UI.Icons.IconManager.GetPathData(UI.Icons.IconKey.ChevronDown)),
+              "IconManager registers ChevronDown vector path (TASK-0143)")
+
+        ' 6. 5-language localization parity for account reorder keys
+        Dim reorderKeys = {"account_move_left", "account_move_right", "account_move_up", "account_move_down"}
+        For Each langCode In {"en", "it", "fr", "es", "de"}
+            Dim loc = AppLocalizations.CreateForLanguage(langCode)
+            For Each key In reorderKeys
+                Dim val = loc.Get(key)
+                Check(Not String.IsNullOrWhiteSpace(val) AndAlso Not String.Equals(val, key, StringComparison.Ordinal),
+                      $"Localization key '{key}' is translated for '{langCode}' (TASK-0143)")
+            Next
+        Next
+
+        ' 7. Source-level verification for AccountManager, MainWindow, and SettingsWindow
+        Dim repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."))
+        Dim accountMgrPath = Path.Combine(repoRoot, "AccountManager.vb")
+        Dim mainXamlPath = Path.Combine(repoRoot, "MainWindow.xaml")
+        Dim mainVbPath = Path.Combine(repoRoot, "MainWindow.xaml.vb")
+        Dim settingsXamlPath = Path.Combine(repoRoot, "SettingsWindow.xaml")
+        Dim settingsVbPath = Path.Combine(repoRoot, "SettingsWindow.xaml.vb")
+
+        If File.Exists(accountMgrPath) Then
+            Dim src = File.ReadAllText(accountMgrPath)
+            Check(src.Contains("Public Async Function MoveAccountAsync(", StringComparison.Ordinal) AndAlso
+                  src.Contains("_accounts.Move(fromIndex, toIndex)", StringComparison.Ordinal) AndAlso
+                  src.Contains("Await SaveAccountsAsync()", StringComparison.Ordinal),
+                  "AccountManager implements non-destructive MoveAccountAsync with persistence (TASK-0143)")
+        End If
+        If File.Exists(mainXamlPath) Then
+            Dim xaml = File.ReadAllText(mainXamlPath)
+            Check(xaml.Contains("AllowDrop=""True""", StringComparison.Ordinal) AndAlso
+                  xaml.Contains("Drop=""AccountTab_Drop""", StringComparison.Ordinal) AndAlso
+                  xaml.Contains("Tag=""move_left""", StringComparison.Ordinal) AndAlso
+                  xaml.Contains("Tag=""move_right""", StringComparison.Ordinal),
+                  "MainWindow.xaml wires drag-and-drop and context menu reorder actions (TASK-0143)")
+        End If
+        If File.Exists(mainVbPath) Then
+            Dim src = File.ReadAllText(mainVbPath)
+            Check(src.Contains("AccountTabMoveLeft_Click", StringComparison.Ordinal) AndAlso
+                  src.Contains("AccountTabMoveRight_Click", StringComparison.Ordinal) AndAlso
+                  src.Contains("AccountTab_Drop", StringComparison.Ordinal),
+                  "MainWindow.xaml.vb implements tab move handlers and drag-and-drop (TASK-0143)")
+        End If
+        If File.Exists(settingsXamlPath) Then
+            Dim xaml = File.ReadAllText(settingsXamlPath)
+            Check(xaml.Contains("x:Name=""BtnMoveAccountUp""", StringComparison.Ordinal) AndAlso
+                  xaml.Contains("x:Name=""BtnMoveAccountDown""", StringComparison.Ordinal),
+                  "SettingsWindow.xaml includes Move Up and Move Down account buttons (TASK-0143)")
+        End If
+        If File.Exists(settingsVbPath) Then
+            Dim src = File.ReadAllText(settingsVbPath)
+            Check(src.Contains("BtnMoveAccountUp_Click", StringComparison.Ordinal) AndAlso
+                  src.Contains("BtnMoveAccountDown_Click", StringComparison.Ordinal) AndAlso
+                  src.Contains("account_move_up", StringComparison.Ordinal) AndAlso
+                  src.Contains("account_move_down", StringComparison.Ordinal),
+                  "SettingsWindow.xaml.vb wires Move Up/Down handlers and localization (TASK-0143)")
         End If
     End Sub
 End Module

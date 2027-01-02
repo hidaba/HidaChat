@@ -3,6 +3,18 @@
 [![English](https://img.shields.io/badge/Language-English-blue.svg)](DONE.md)
 [![Italiano](https://img.shields.io/badge/Lingua-Italiano-green.svg)](DONE.it.md)
 
+## 2027-01-02
+
+- [x] **TASK-0143** [Medium] Allow reordering account positions in the tab bar and settings
+  - Result:
+    - Added pure reorder validation helpers (`CanMoveAccount`, `TryResolveAccountMove`, `TryResolveAccountMoveByOffset`) in `AccountLoadSafetyPolicy.vb`.
+    - Added `GetAccountIndex`, `MoveAccountAsync`, and `MoveAccountByOffsetAsync` in `AccountManager.vb` using `ObservableCollection.Move` to reorder accounts in-place without disposing or reloading active WebView2 instances, preserving the active tab selection and persisting the order to `settings.json` (respecting `_loadFailed` safety guards).
+    - Added drag-and-drop tab reordering (`AllowDrop`, `PreviewMouseLeftButtonDown`, `PreviewMouseMove`, `DragOver`, `Drop`) and localized context menu actions (**Move left** / **Move right**) with dynamic boundary enable/disable state in `MainWindow.xaml(.vb)`.
+    - Added `IconKey.ChevronUp` in `UI/Icons/IconManager.vb` and Fluent Move Up / Move Down buttons (`BtnMoveAccountUp`, `BtnMoveAccountDown`) in `SettingsWindow.xaml(.vb)` synchronized live with `MainWindow` via `AccountManager`.
+    - Added 4 localized UI strings (`account_move_left`, `account_move_right`, `account_move_up`, `account_move_down`) across all 5 languages (`en`, `it`, `fr`, `es`, `de`) in `Localization.vb`.
+    - Added `TestAccountReordering` regression tests in `Tests/SessionTests.vb`.
+  - Verification: Passed `dotnet build -c Release --nologo WhatsAppVB\HidaChat.vbproj` (0 warnings, 0 errors), `dotnet run -c Release --project WhatsAppVB\Tests\HidaChat.SessionTests.vbproj` (2548 passing regression assertions), and UI audit scripts (`Find-HardcodedUiIssues.ps1`, `Test-UiLayouts.ps1`).
+
 ## 2026-12-30
 
 - [x] **TASK-0048** [Medium] Application Lock with PIN / Master Password (App Lock)

@@ -1211,6 +1211,60 @@ Public Class AccountManager
     End Function
 
     ''' <summary>
+    ''' Returns the 0-based index of the specified account ID in the ordered Accounts collection, or -1 if not found (TASK-0143).
+    ''' </summary>
+    Public Function GetAccountIndex(accountId As String) As Integer
+        If _accounts Is Nothing OrElse String.IsNullOrWhiteSpace(accountId) Then Return -1
+        For i As Integer = 0 To _accounts.Count - 1
+            If _accounts(i) IsNot Nothing AndAlso String.Equals(_accounts(i).Id, accountId, StringComparison.Ordinal) Then
+                Return i
+            End If
+        Next
+        Return -1
+    End Function
+
+    ''' <summary>
+    ''' Moves an account to a new 0-based index in the Accounts collection without disposing or reloading
+    ''' active WebView2 instances, preserving the active account selection and persisting the order to settings.json (TASK-0143).
+    ''' </summary>
+    Public Async Function MoveAccountAsync(accountId As String, targetIndex As Integer) As Task(Of Boolean)
+        If _accounts Is Nothing OrElse _accounts.Count < 2 OrElse String.IsNullOrWhiteSpace(accountId) Then
+            Return False
+        End If
+
+        Dim ids = _accounts.Select(Function(a) If(a IsNot Nothing, a.Id, String.Empty)).ToList()
+        Dim fromIndex As Integer = -1
+        Dim toIndex As Integer = -1
+        If Not AccountLoadSafetyPolicy.TryResolveAccountMove(ids, accountId, targetIndex, fromIndex, toIndex) Then
+            Return False
+        End If
+
+        _accounts.Move(fromIndex, toIndex)
+        _isDirty = True
+        Await SaveAccountsAsync()
+        NotifyPropertyChanged(NameOf(Accounts))
+        Return True
+    End Function
+
+    ''' <summary>
+    ''' Moves an account by a relative offset (e.g. -1 for left/up, +1 for right/down) without reloading WebView2 instances (TASK-0143).
+    ''' </summary>
+    Public Async Function MoveAccountByOffsetAsync(accountId As String, delta As Integer) As Task(Of Boolean)
+        If _accounts Is Nothing OrElse _accounts.Count < 2 OrElse String.IsNullOrWhiteSpace(accountId) Then
+            Return False
+        End If
+
+        Dim ids = _accounts.Select(Function(a) If(a IsNot Nothing, a.Id, String.Empty)).ToList()
+        Dim fromIndex As Integer = -1
+        Dim toIndex As Integer = -1
+        If Not AccountLoadSafetyPolicy.TryResolveAccountMoveByOffset(ids, accountId, delta, fromIndex, toIndex) Then
+            Return False
+        End If
+
+        Return Await MoveAccountAsync(accountId, toIndex)
+    End Function
+
+    ''' <summary>
     ''' Ricalcola lo stato globale delle notifiche quando cambia lo stato di un singolo account.
     ''' </summary>
     Public Sub HandleNotificationStateChanged(accountId As String, hasNotif As Boolean)

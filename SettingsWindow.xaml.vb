@@ -287,6 +287,7 @@ Public Class SettingsWindow
            e.PropertyName = NameOf(AccountManager.Accounts) Then
             UpdateAccountsUIState()
             RebuildSidebarItems()
+            LocalizeAccountItemControls()
         End If
     End Sub
 
@@ -835,6 +836,34 @@ Public Class SettingsWindow
            Not TsnetManager.Instance.IsRunning Then
             Await TsnetManager.Instance.RestartWithAuthKeyAsync(newKey)
             UpdateTsnetUI()
+        End If
+    End Sub
+
+    ''' <summary>
+    ''' Moves the selected account one position up in the ordered list without reloading WebView2 sessions (TASK-0143).
+    ''' </summary>
+    Private Async Sub BtnMoveAccountUp_Click(sender As Object, e As RoutedEventArgs)
+        If _accountManager Is Nothing Then Return
+        Dim btn = TryCast(sender, Button)
+        Dim accountId = TryCast(btn?.Tag, String)
+        If String.IsNullOrWhiteSpace(accountId) Then Return
+
+        If Await _accountManager.MoveAccountByOffsetAsync(accountId, -1) Then
+            LocalizeAccountItemControls()
+        End If
+    End Sub
+
+    ''' <summary>
+    ''' Moves the selected account one position down in the ordered list without reloading WebView2 sessions (TASK-0143).
+    ''' </summary>
+    Private Async Sub BtnMoveAccountDown_Click(sender As Object, e As RoutedEventArgs)
+        If _accountManager Is Nothing Then Return
+        Dim btn = TryCast(sender, Button)
+        Dim accountId = TryCast(btn?.Tag, String)
+        If String.IsNullOrWhiteSpace(accountId) Then Return
+
+        If Await _accountManager.MoveAccountByOffsetAsync(accountId, 1) Then
+            LocalizeAccountItemControls()
         End If
     End Sub
 
@@ -1620,11 +1649,26 @@ Public Class SettingsWindow
         If loc Is Nothing OrElse AccountsList Is Nothing Then Return
 
         Dispatcher.BeginInvoke(New Action(Sub()
+            Dim totalAccounts = If(_accountManager?.Accounts IsNot Nothing, _accountManager.Accounts.Count, 0)
             For Each btn In FindVisualChildren(Of Button)(AccountsList)
                 If btn.Name = "BtnDeleteAccount" Then
                     btn.Content = loc.Get("delete")
                 ElseIf btn.Name = "BtnTestAccountConnection" Then
                     btn.Content = loc.Get("test_connection")
+                ElseIf btn.Name = "BtnMoveAccountUp" Then
+                    Dim moveUpLabel = loc.Get("account_move_up")
+                    btn.ToolTip = moveUpLabel
+                    System.Windows.Automation.AutomationProperties.SetName(btn, moveUpLabel)
+                    Dim accId = TryCast(btn.Tag, String)
+                    Dim idx = If(_accountManager IsNot Nothing, _accountManager.GetAccountIndex(accId), -1)
+                    btn.IsEnabled = AccountLoadSafetyPolicy.CanMoveAccount(idx, totalAccounts, -1)
+                ElseIf btn.Name = "BtnMoveAccountDown" Then
+                    Dim moveDownLabel = loc.Get("account_move_down")
+                    btn.ToolTip = moveDownLabel
+                    System.Windows.Automation.AutomationProperties.SetName(btn, moveDownLabel)
+                    Dim accId = TryCast(btn.Tag, String)
+                    Dim idx = If(_accountManager IsNot Nothing, _accountManager.GetAccountIndex(accId), -1)
+                    btn.IsEnabled = AccountLoadSafetyPolicy.CanMoveAccount(idx, totalAccounts, 1)
                 End If
             Next
 

@@ -5,6 +5,16 @@
 
 ---
 
+## [1.7.4-beta] - 2027-01-02
+
+### Pre-release / Beta — Riordino Posizione Account nella Barra Schede e nelle Impostazioni
+- **Riordino Account (`AccountLoadSafetyPolicy.vb`, `AccountManager.vb`, `MainWindow.xaml`, `MainWindow.xaml.vb`, `SettingsWindow.xaml`, `SettingsWindow.xaml.vb`, `UI/Icons/IconManager.vb`, `Localization.vb`, `Constants.vb`, `Tests/SessionTests.vb` — TASK-0143)**:
+  - **Aggiunto** il riordino non distruttivo degli account (`AccountManager.MoveAccountAsync` / `MoveAccountByOffsetAsync`) tramite `ObservableCollection.Move`, mantenendo intatte le sessioni WebView2 attive senza ricaricamenti, preservando la scheda attiva selezionata e salvando l'ordine aggiornato in `settings.json` (rispettando le protezioni `_loadFailed`).
+  - **Aggiunto** il riordino delle schede tramite drag-and-drop e le azioni nel menu contestuale (**Sposta a sinistra** / **Sposta a destra**) nella barra schede di `MainWindow`.
+  - **Aggiunto** i pulsanti Fluent Sposta su / Sposta giù (`BtnMoveAccountUp`, `BtnMoveAccountDown` con `IconKey.ChevronUp` / `IconKey.ChevronDown`) in `SettingsWindow` → Account, sincronizzati in tempo reale con `MainWindow`.
+  - **Aggiunto** 4 stringhe UI localizzate (`account_move_left`, `account_move_right`, `account_move_up`, `account_move_down`) in tutte e 5 le lingue supportate (`en`, `it`, `fr`, `es`, `de`).
+  - **Aggiunto** test di regressione (`TestAccountReordering`, 2548 asserzioni di regressione superate).
+
 ## [1.7.3-beta] - 2026-12-30
 
 ### Pre-release / Beta — Blocco dell'Applicazione con PIN / Master Password (App Lock)

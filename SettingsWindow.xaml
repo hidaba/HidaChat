@@ -597,6 +597,7 @@
                                                     <ColumnDefinition Width="*"/>
                                                     <ColumnDefinition Width="150"/>
                                                     <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
 
                                                 <!-- Platform Icon Preview -->
@@ -633,7 +634,7 @@
                                                                    PreviewMouseWheel="ComboAccountPlatform_PreviewMouseWheel"
                                                                    Tag="{Binding Id}"
                                                                    VerticalAlignment="Center"
-                                                                   Margin="0,0,10,0">
+                                                                   Margin="0,0,8,0">
                                                     <ComboBoxItem Content="WhatsApp" Tag="WhatsApp"/>
                                                     <ComboBoxItem Content="Telegram" Tag="Telegram"/>
                                                     <ComboBoxItem Content="Discord" Tag="Discord"/>
@@ -641,8 +642,38 @@
                                                     <ComboBoxItem Content="Hermes Agent" Tag="Hermes"/>
                                                 </ui:ModernComboBox>
 
+                                                <!-- Reorder Controls (Move Up / Move Down) -->
+                                                <StackPanel Grid.Column="3"
+                                                            Orientation="Horizontal"
+                                                            VerticalAlignment="Center"
+                                                            Margin="0,0,8,0">
+                                                    <ui:ModernButton x:Name="BtnMoveAccountUp"
+                                                                     Variant="Ghost"
+                                                                     IconKey="ChevronUp"
+                                                                     Click="BtnMoveAccountUp_Click"
+                                                                     Tag="{Binding Id}"
+                                                                     Width="32"
+                                                                     Height="36"
+                                                                     MinHeight="36"
+                                                                     Padding="0"
+                                                                     Margin="0,0,2,0"
+                                                                     ToolTip="Move up"
+                                                                     AutomationProperties.Name="Move up"/>
+                                                    <ui:ModernButton x:Name="BtnMoveAccountDown"
+                                                                     Variant="Ghost"
+                                                                     IconKey="ChevronDown"
+                                                                     Click="BtnMoveAccountDown_Click"
+                                                                     Tag="{Binding Id}"
+                                                                     Width="32"
+                                                                     Height="36"
+                                                                     MinHeight="36"
+                                                                     Padding="0"
+                                                                     ToolTip="Move down"
+                                                                     AutomationProperties.Name="Move down"/>
+                                                </StackPanel>
+
                                                 <!-- Delete Account Button -->
-                                                <ui:ModernButton Grid.Column="3"
+                                                <ui:ModernButton Grid.Column="4"
                                                                  x:Name="BtnDeleteAccount"
                                                                  Content="Delete"
                                                                  Variant="Danger"

@@ -309,6 +309,11 @@
                                 <Button Click="AccountTab_Click"
                                         Tag="{Binding Id}"
                                         Margin="0,0,8,0"
+                                        AllowDrop="True"
+                                        PreviewMouseLeftButtonDown="AccountTab_PreviewMouseLeftButtonDown"
+                                        PreviewMouseMove="AccountTab_PreviewMouseMove"
+                                        DragOver="AccountTab_DragOver"
+                                        Drop="AccountTab_Drop"
                                         Style="{StaticResource AccountTabButtonStyle}">
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                         <Path Data="{Binding PlatformIconData}"
@@ -378,6 +383,9 @@
                                         <ContextMenu Opened="AccountTab_ContextMenuOpened">
                                             <MenuItem Header="Mute tab" Tag="mute_toggle" Click="AccountTabMute_Click"/>
                                             <MenuItem Header="Copy link" Tag="copy_link" Click="AccountTabCopyLink_Click"/>
+                                            <Separator/>
+                                            <MenuItem Header="Move left" Tag="move_left" Click="AccountTabMoveLeft_Click"/>
+                                            <MenuItem Header="Move right" Tag="move_right" Click="AccountTabMoveRight_Click"/>
                                             <Separator/>
                                             <MenuItem Header="Rename" Tag="rename" Click="AccountTabRename_Click"/>
                                             <MenuItem Header="Clean cache" Tag="clean_cache" Click="AccountTabCleanCache_Click"/>
